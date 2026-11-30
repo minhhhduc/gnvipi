@@ -875,7 +875,7 @@ func loadReachableKey(c *gin.Context, q providerstore.Querier, identity *adminId
 
 // providerModelJSON is one key model plus the key metadata the console needs to
 // show and move it. The credential never leaves the server.
-func providerModelJSON(record *providerstore.KeyRecord, model providerstore.KeyModel) gin.H {
+func providerModelJSON(record *providerstore.KeyRecord, model *providerstore.KeyModel) gin.H {
 	fallbacks := model.Fallbacks
 	if fallbacks == nil {
 		fallbacks = []string{}
@@ -938,7 +938,7 @@ func handleAdminProviderModelList(state *authState) gin.HandlerFunc {
 				return
 			}
 			for _, model := range rows {
-				models = append(models, providerModelJSON(&records[i], model))
+				models = append(models, providerModelJSON(&records[i], &model))
 			}
 		}
 		c.JSON(http.StatusOK, gin.H{"models": models})
@@ -1017,7 +1017,7 @@ func handleAdminProviderModelUpsert(state *authState) gin.HandlerFunc {
 			adminAPIError(c, http.StatusInternalServerError, "internal_error", "commit model transaction failed")
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"model": providerModelJSON(&record, model)})
+		c.JSON(http.StatusOK, gin.H{"model": providerModelJSON(&record, &model)})
 	}
 }
 
