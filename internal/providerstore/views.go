@@ -65,7 +65,7 @@ func newAccountView(version int64, snapshot *Snapshot, userID string, previous *
 	for _, model := range snapshot.AvailableModels(userID, false) {
 		entry := VisibleModel{Alias: model.Alias, ProviderID: model.ProviderID, UpstreamModel: model.UpstreamModel}
 		if model.OwnerID == "" {
-			view.sharedExact[model.Alias] = entry
+			view.sharedExact[model.PublicID] = entry
 		} else {
 			view.personalExact[model.Alias] = entry
 		}

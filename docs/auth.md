@@ -82,38 +82,37 @@ providers and keys are excluded. Fallback expansion stops at 8 candidates;
 fallbacks resolve with the same user, so a fallback can never cross into another
 account's key.
 
-### Shared key model ids
+### Shared key model names
 
-A shared key belongs to the operator, so its mappings are not the caller's
-configuration to read. A caller selects a shared exact mapping by an id derived
-from the provider and the alias:
+A shared key belongs to the operator. Its mappings are not the caller's
+configuration to read, but the caller addresses them by a readable name:
 
 ```
-id = base32(sha256(provider_id + NUL + alias))[0:26], lowercase
+shared/{provider_id}/{alias}
 ```
 
-The console (provider view and playground picker) shows that id in place of the
-alias and omits the upstream model and the fallbacks; a request naming the id
-routes to the shared mapping, and the id, not the alias, is echoed back in
-`model` and in stats. Personal mappings keep their alias: their owner supplies
-the credential, so nothing there is the operator's to hide. A personal alias is
+The console (provider view and playground picker) shows that name and omits the
+upstream model and the fallbacks; a request naming it routes to the shared
+mapping, and the name is echoed back in `model` and in stats. Personal and
+imported mappings keep their alias and are addressed as `{provider_id}/{alias}`.
+The operator's upstream model and credential stay hidden. A personal alias is
 unique per key, so two of one account's keys may carry the same alias; shared
-keys keep one alias per provider so a public id never names two mappings. The
-provider ID is part of the derivation, so the same alias on two providers
-yields two different ids.
+keys keep one alias per provider so a shared name never names two mappings. The
+provider ID is part of the name, so the same alias on two providers yields two
+different names.
 
-The id is stable across restarts and instances because it is derived, never
+The name is stable across restarts and instances because it is derived, never
 stored. Consequences:
 
-- A caller can address a shared mapping without the operator's alias being
-  advertised, and the alias is not returned by any console or inference response.
+- A caller can address and list a shared mapping by its readable name; the
+  upstream model and credential are never returned.
 - A shared mapping hidden behind `hidden`, a `model_state` hide, or a retired
-  mapping returns 404 by id exactly as it does by alias.
-- Once the account has a personal mapping for the same alias, the shared id
-  stops resolving: personal precedence is the same rule for ids and aliases.
-- Wildcard patterns (`vendor/*`) stay patterns, not ids: a pattern has no single
-  upstream model to derive an id from, so only exact shared mappings are
-  addressed this way.
+  mapping returns 404 by name exactly as it does by alias.
+- Once the account has a personal mapping for the same alias, the shared name
+  stops resolving: personal precedence is the same rule for names and aliases.
+- Wildcard patterns (`vendor/*`) stay patterns, not names: a pattern has no
+  single upstream model to derive a name from, so only exact shared mappings
+  are addressed this way.
 
 ## Roles
 
