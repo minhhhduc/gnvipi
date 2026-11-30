@@ -127,10 +127,10 @@ lists what superuser, admin and user reach.
 | Own sessions, password, gateway tokens | yes | yes | yes |
 | See own user record; reset own password | yes | yes | yes |
 | List provider metadata | yes | yes | yes |
-| List provider keys | own + shared | own + shared | own only |
+| List provider keys | own + shared | own only | own only |
 | Create/update/delete own keys | yes | yes | yes |
 | Create shared keys | yes | no | no |
-| Write `key_ref` keys | own keys | own keys | no |
+| Write new `key_ref` keys | no | no | no |
 | Create/update/delete providers | yes | yes | no |
 | Models and stats | yes | yes | yes |
 | Own automode/cycle settings | yes | yes | yes |
@@ -145,10 +145,11 @@ Notes:
 - Every signed-in role polls stats after any mandatory password change. User
   accounts see only their own request events on Dashboard and Usage log,
   including historical frames; global model and traffic aggregates stay hidden.
-- An admin can read the metadata of its own keys and of shared keys, but cannot
-  read a secret. Key rows are strictly owner-scoped: no account, root included,
-  may read, change, disable, test, reveal or delete another owner's key. Shared
-  keys are created and fully managed by a superuser. No user owns them.
+- An admin can read the metadata of its own keys, plus shared-key metadata
+  projected into a legacy provider view. The key-management API admits admins
+  only to their own rows. Key rows are strictly owner-scoped: no account, root
+  included, may read, change, disable, test, reveal or delete another owner's
+  key. Shared keys are created and fully managed by superuser-level roles.
 - A user may not hold an admin token. Admin tokens require a `read` or `write`
   scope and an expiry; gateway tokens have no scope and may be non-expiring.
 - `must_change_password` blocks every admin API route except login, logout,
@@ -292,8 +293,8 @@ so their requests return 503.
 
 ## Provider secrets
 
-Provider credentials are write-only. The admin API returns metadata, never the
-secret:
+Normal key responses contain metadata, never plaintext. A caller with full
+reach can reveal a stored secret only through the OTP-verified reveal flow:
 
 | Field | Meaning |
 |---|---|
@@ -304,7 +305,10 @@ Stored secrets are encrypted with AES-256-GCM before insertion. The 12-byte
 nonce, ciphertext and key version are separate columns. The additional
 authenticated data binds the key ID, owner scope, auth scheme and key version,
 so moving a ciphertext to another key, owner, scheme or version does not
-decrypt. There is no plaintext secret column and no read-back endpoint.
+decrypt. There is no plaintext secret column. Reveal requires a fresh,
+single-use six-digit code sent to the key owner's email; shared keys send it to
+the requesting superuser. Codes expire after five minutes and five failed
+attempts.
 
 ### Credential sources
 

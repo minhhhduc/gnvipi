@@ -261,6 +261,19 @@ func TestDBAdminKeys_RoleMatrix(t *testing.T) {
 			t.Fatalf("superuser %s user key = %d, want 404 (body %s)", call.method, res.Code, res.Body.String())
 		}
 	}
+	for _, call := range []struct {
+		method string
+		body   any
+	}{
+		{http.MethodGet, nil},
+		{http.MethodPut, gin.H{"enabled": false}},
+		{http.MethodDelete, nil},
+	} {
+		res = makeRequest(t, h.engine, call.method, keysPath(userKeyID), call.body, admin.headers)
+		if res.Code != http.StatusNotFound {
+			t.Fatalf("admin %s user key = %d, want 404 (body %s)", call.method, res.Code, res.Body.String())
+		}
+	}
 	res = makeRequest(t, h.engine, http.MethodDelete, keysPath(userKeyID), nil, user.headers)
 	if res.Code != http.StatusNoContent {
 		t.Fatalf("user delete own key = %d, want 204 (body %s)", res.Code, res.Body.String())
@@ -545,6 +558,93 @@ func TestDBAdminProviderModels_ModelCentricCRUD(t *testing.T) {
 	res = makeRequest(t, h.engine, http.MethodGet, modelsPath, nil, bearer(h.token))
 	if rows, _ := decodeBody(t, res)["models"].([]any); len(rows) != 0 {
 		t.Fatalf("superuser models = %v, want none for a user-only provider", rows)
+	}
+}
+
+func TestDBAdminProviderModels_RejectsMalformedSourceKey(t *testing.T) {
+	h := newDBAdminHarness(t)
+	insertTestProvider(t, h, keyTestProviderURL)
+	user := prepareKeyActor(t, h, "model-source-user", auth.RoleUser)
+	key := createTestKey(t, h, user.headers, gin.H{"name": "destination", "secret": keyTestSecret})
+
+	res := makeRequest(t, h.engine, http.MethodPut, "/admin/api/providers/"+keyTestProviderID+"/models", gin.H{
+		"key_id": key["id"], "from_key_id": "not-a-uuid", "alias": "m", "upstream_model": "up",
+	}, user.headers)
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("move from malformed source key = %d, want 404 (body %s)", res.Code, res.Body.String())
+	}
+}
+
+func TestDBAdminProviderModels_RoleOwnershipMatrix(t *testing.T) {
+	h := newDBAdminHarness(t)
+	insertTestProvider(t, h, keyTestProviderURL)
+	const modelsPath = "/admin/api/providers/" + keyTestProviderID + "/models"
+	admin := prepareKeyActor(t, h, "model-matrix-admin", auth.RoleAdmin)
+	user := prepareKeyActor(t, h, "model-matrix-user", auth.RoleUser)
+	rootID := insertRootUser(t, h, "model-matrix-root")
+	rootToken, _ := createContractAdminToken(t, h, rootID, bearer(h.token))
+	actors := []struct {
+		name     string
+		headers  map[string]string
+		canShare bool
+	}{
+		{name: "superuser", headers: bearer(h.token), canShare: true},
+		{name: "admin", headers: admin.headers},
+		{name: "user", headers: user.headers},
+		{name: "root", headers: bearer(rootToken), canShare: true},
+	}
+
+	victim := prepareKeyActor(t, h, "model-matrix-victim", auth.RoleUser)
+	res := makeRequest(t, h.engine, http.MethodPost, modelsPath, gin.H{
+		"alias": "victim-model", "upstream_model": "victim-up", "secret": keyTestSecret,
+	}, victim.headers)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create victim model = %d (body %s)", res.Code, res.Body.String())
+	}
+	victimKeyID := decodeBody(t, res)["model"].(map[string]any)["key_id"].(string)
+
+	for _, actor := range actors {
+		t.Run(actor.name, func(t *testing.T) {
+			res := makeRequest(t, h.engine, http.MethodPost, modelsPath, gin.H{
+				"alias": "own-" + actor.name, "upstream_model": "own-up", "secret": keyTestSecret,
+			}, actor.headers)
+			if res.Code != http.StatusCreated {
+				t.Fatalf("create own model = %d (body %s)", res.Code, res.Body.String())
+			}
+			ownKeyID := decodeBody(t, res)["model"].(map[string]any)["key_id"].(string)
+
+			res = makeRequest(t, h.engine, http.MethodPut, modelsPath, gin.H{
+				"key_id": ownKeyID, "from_key_id": victimKeyID,
+				"alias": "victim-model", "upstream_model": "hijacked",
+			}, actor.headers)
+			if res.Code != http.StatusNotFound {
+				t.Fatalf("move another owner's model = %d, want 404 (body %s)", res.Code, res.Body.String())
+			}
+
+			res = makeRequest(t, h.engine, http.MethodPost, modelsPath, gin.H{
+				"alias": "shared-" + actor.name, "upstream_model": "shared-up", "shared": true,
+			}, actor.headers)
+			want := http.StatusForbidden
+			if actor.canShare {
+				want = http.StatusCreated
+			}
+			if res.Code != want {
+				t.Fatalf("create shared model = %d, want %d (body %s)", res.Code, want, res.Body.String())
+			}
+
+			res = makeRequest(t, h.engine, http.MethodDelete, modelsPath, gin.H{
+				"key_id": ownKeyID, "alias": "own-" + actor.name,
+			}, actor.headers)
+			if res.Code != http.StatusOK {
+				t.Fatalf("delete own model = %d (body %s)", res.Code, res.Body.String())
+			}
+		})
+	}
+
+	res = makeRequest(t, h.engine, http.MethodGet, modelsPath, nil, victim.headers)
+	rows, _ := decodeBody(t, res)["models"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["upstream_model"] != "victim-up" {
+		t.Fatalf("victim model after cross-owner attempts = %v, want unchanged victim-up", rows)
 	}
 }
 

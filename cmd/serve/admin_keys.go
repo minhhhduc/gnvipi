@@ -1241,7 +1241,7 @@ func handleAdminProviderModelUpsert(state *authState) gin.HandlerFunc {
 			switch {
 			case errors.Is(err, providerstore.ErrInvalidConfig):
 				adminFieldError(c, http.StatusUnprocessableEntity, "models", strings.TrimPrefix(err.Error(), "providerstore: "))
-			case errors.Is(err, providerstore.ErrKeyModelNotFound):
+			case errors.Is(err, providerstore.ErrKeyModelNotFound), isInvalidUUID(err):
 				adminNotFoundResponse(c)
 			case errors.As(err, &pgErr) && pgErr.Code == "23503":
 				// The key vanished between the reach check and the write.

@@ -28,7 +28,7 @@ function requiredString(value: unknown, field: string): string {
 
 /**
  * Only the fields the screens render cross into the UI. Writes are separate, so
- * a plaintext secret (which the server never returns anyway) cannot survive this.
+ * plaintext from the OTP reveal flow cannot survive this key-list parser.
  */
 function keyRecord(value: unknown): ProviderKey {
   if (!value || typeof value !== "object") throw new Error("Invalid keys response: key");
@@ -149,7 +149,7 @@ export interface KeyFormInput {
   secret?: string;
   keyEnv?: string;
   keyRef?: string;
-  /** key_ref is owner/admin-only on the server; users never send it. */
+  /** Legacy payload support; the server rejects new key_ref writes for every role. */
   allowKeyRef?: boolean;
 }
 
