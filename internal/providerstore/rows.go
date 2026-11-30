@@ -283,9 +283,6 @@ func ValidateKeyRow(k KeyRow) error {
 	if k.AuthScheme != SchemeNone && k.AuthScheme != SchemeBearer && k.AuthScheme != SchemeHeader && k.AuthScheme != SchemeBasic {
 		return fmt.Errorf("%w: unsupported auth_scheme %q", ErrInvalidCredentialSource, k.AuthScheme)
 	}
-	if k.OwnerID == "" && k.AuthScheme != SchemeNone {
-		return fmt.Errorf("%w: shared keys must use auth_scheme none", ErrInvalidCredentialSource)
-	}
 	sources := 0
 	if k.HasSecret() {
 		sources++

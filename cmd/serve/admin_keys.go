@@ -35,18 +35,19 @@ func registerAdminKeyRoutes(engine *gin.Engine, state *authState) {
 	engine.POST("/admin/api/providers/:id/keys/:keyID/reveal", handleAdminKeyReveal(state))
 	engine.GET("/admin/api/providers/:id/keys/:keyID/models", handleAdminKeyModelList(state))
 	engine.PUT("/admin/api/providers/:id/keys/:keyID/models", handleAdminKeyModelReplace(state))
+	// Model-centric management: one row per model, with the key it uses.
+	engine.GET("/admin/api/providers/:id/models", handleAdminProviderModelList(state))
+	engine.PUT("/admin/api/providers/:id/models", handleAdminProviderModelUpsert(state))
+	engine.DELETE("/admin/api/providers/:id/models", handleAdminProviderModelDelete(state))
 }
 
-// keyReach is how far one caller reaches into one key. The permission table
-// admits roles; the ownership rules below are per row and cannot live there.
+// keyReach is how far one caller reaches into one key. Ownership is absolute:
+// a key is reachable only by its owner, and a shared key has no owner and is
+// reachable only by a superuser. No role reaches another account's key.
 type keyReach uint8
 
 const (
 	keyReachNone keyReach = iota
-	// keyReachDisable is an admin on a foreign key: metadata read and disabling
-	// only. Secrets, names, schemes, credential clearing, tests and deletion
-	// stay with the superuser and the key's own user.
-	keyReachDisable
 	keyReachFull
 )
 
@@ -54,14 +55,14 @@ func keyReachFor(identity *adminIdentity, key *providerstore.KeyRow) keyReach {
 	if identity == nil {
 		return keyReachNone
 	}
+	if key.OwnerID != "" {
+		if sameUserID(key.OwnerID, identity.UserID) {
+			return keyReachFull
+		}
+		return keyReachNone
+	}
 	if identity.Role.AtLeast(auth.RoleSuperuser) {
 		return keyReachFull
-	}
-	if key.OwnerID != "" && sameUserID(key.OwnerID, identity.UserID) {
-		return keyReachFull
-	}
-	if identity.Role == auth.RoleAdmin {
-		return keyReachDisable
 	}
 	return keyReachNone
 }
@@ -168,16 +169,6 @@ func (r *keyWriteRequest) keyPatch() providerstore.KeyPatch {
 	}
 }
 
-// adminDisableOnly reports whether the body is exactly the one mutation an
-// admin may apply to someone else's key.
-func (r *keyWriteRequest) adminDisableOnly() bool {
-	if r.Enabled == nil || *r.Enabled {
-		return false
-	}
-	return r.Name == nil && r.AuthScheme == nil && r.AuthHeaderName == nil &&
-		r.Secret == nil && r.KeyEnv == nil && r.KeyRef == nil && !r.ClearSecret
-}
-
 // adminKeyRefUnsupported reports the one unsupported credential source in
 // database mode: a reference into the imported secrets file.
 func adminKeyRefUnsupported(c *gin.Context) {
@@ -201,7 +192,7 @@ func adminKeyStoreError(c *gin.Context, err error) {
 	var pgErr *pgconn.PgError
 	switch {
 	case errors.Is(err, providerstore.ErrDuplicateKeyAlias):
-		adminFieldError(c, http.StatusConflict, "alias", "this alias is already used in the same owner scope")
+		adminFieldError(c, http.StatusConflict, "alias", "this alias is already used on this key")
 	case errors.Is(err, providerstore.ErrKeyNotFound), errors.Is(err, providerstore.ErrProviderNotFound):
 		adminNotFoundResponse(c)
 	case errors.As(err, &pgErr) && pgErr.Code == "23503":
@@ -420,8 +411,9 @@ func handleAdminKeyCreate(state *authState) gin.HandlerFunc {
 	}
 }
 
-// createKeyOwner resolves owner_id without widening a user's reach: a user may
-// only create keys for themselves, and only a superuser creates shared keys.
+// createKeyOwner resolves owner_id without widening a user's reach: a key is
+// always created for the caller, and only a superuser creates shared keys. A
+// key cannot be created on another account's behalf.
 func createKeyOwner(c *gin.Context, identity *adminIdentity, body *keyWriteRequest) (string, bool) {
 	present, shared, id, err := body.ownerScope()
 	if err != nil {
@@ -438,11 +430,11 @@ func createKeyOwner(c *gin.Context, identity *adminIdentity, body *keyWriteReque
 		}
 		return "", true
 	}
-	if identity.Role.AtLeast(auth.RoleSuperuser) || sameUserID(id, identity.UserID) {
-		return id, true
+	if !sameUserID(id, identity.UserID) {
+		adminAPIError(c, http.StatusForbidden, "forbidden", "a key may only be created for yourself")
+		return "", false
 	}
-	adminAPIError(c, http.StatusForbidden, "forbidden", "a key may only be created for yourself")
-	return "", false
+	return id, true
 }
 
 // sameUserID compares two UUID spellings. Postgres and pgtype both accept
@@ -474,12 +466,8 @@ func handleAdminKeyUpdate(state *authState) gin.HandlerFunc {
 			return
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }() //nolint:errcheck // best-effort rollback after an aborted write
-		record, reach, ok := loadKey(c, tx, identity, true)
+		record, _, ok := loadKey(c, tx, identity, true)
 		if !ok {
-			return
-		}
-		if reach != keyReachFull && !body.adminDisableOnly() {
-			adminAPIError(c, http.StatusForbidden, "forbidden", "this key belongs to another user")
 			return
 		}
 		patch := body.keyPatch()
@@ -539,14 +527,11 @@ func handleAdminKeyDelete(state *authState) gin.HandlerFunc {
 			return
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }() //nolint:errcheck // best-effort rollback after an aborted write
-		record, reach, ok := loadKey(c, tx, identity, true)
+		record, _, ok := loadKey(c, tx, identity, true)
 		if !ok {
 			return
 		}
-		if reach != keyReachFull {
-			adminAPIError(c, http.StatusForbidden, "forbidden", "this key belongs to another user")
-			return
-		}
+
 		details := map[string]any{
 			"name":        record.Name,
 			"auth_scheme": record.AuthScheme,
@@ -573,14 +558,11 @@ func handleAdminKeyDelete(state *authState) gin.HandlerFunc {
 func handleAdminKeyTest(state *authState) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
-		record, reach, ok := loadKey(c, state.pool, adminIdentityOf(c), false)
+		record, _, ok := loadKey(c, state.pool, adminIdentityOf(c), false)
 		if !ok {
 			return
 		}
-		if reach != keyReachFull {
-			adminAPIError(c, http.StatusForbidden, "forbidden", "this key belongs to another user")
-			return
-		}
+
 		if record.AuthScheme == providerstore.SchemeNone {
 			adminFieldError(c, http.StatusUnprocessableEntity, "credential", "a key without a credential cannot be tested")
 			return
@@ -618,14 +600,11 @@ func handleAdminKeyRevealRequest(state *authState) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
 		identity := adminIdentityOf(c)
-		record, reach, ok := loadKey(c, state.pool, identity, false)
+		record, _, ok := loadKey(c, state.pool, identity, false)
 		if !ok {
 			return
 		}
-		if reach != keyReachFull {
-			adminAPIError(c, http.StatusForbidden, "forbidden", "this key belongs to another user")
-			return
-		}
+
 		if !record.HasSecret() {
 			adminFieldError(c, http.StatusUnprocessableEntity, "credential", "only encrypted secrets can be revealed")
 			return
@@ -680,14 +659,11 @@ func handleAdminKeyReveal(state *authState) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
 		identity := adminIdentityOf(c)
-		record, reach, ok := loadKey(c, state.pool, identity, false)
+		record, _, ok := loadKey(c, state.pool, identity, false)
 		if !ok {
 			return
 		}
-		if reach != keyReachFull {
-			adminAPIError(c, http.StatusForbidden, "forbidden", "this key belongs to another user")
-			return
-		}
+
 		if !record.HasSecret() {
 			adminFieldError(c, http.StatusUnprocessableEntity, "credential", "only encrypted secrets can be revealed")
 			return
@@ -855,14 +831,11 @@ func handleAdminKeyModelReplace(state *authState) gin.HandlerFunc {
 			return
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }() //nolint:errcheck // best-effort rollback after an aborted write
-		record, reach, ok := loadKey(c, tx, adminIdentityOf(c), true)
+		record, _, ok := loadKey(c, tx, adminIdentityOf(c), true)
 		if !ok {
 			return
 		}
-		if reach != keyReachFull {
-			adminAPIError(c, http.StatusForbidden, "forbidden", "this key belongs to another user")
-			return
-		}
+
 		if err := providerstore.ReplaceKeyModels(ctx, tx, record.KeyRow, models); err != nil {
 			if errors.Is(err, providerstore.ErrInvalidConfig) {
 				adminFieldError(c, http.StatusUnprocessableEntity, "models", strings.TrimPrefix(err.Error(), "providerstore: "))
@@ -876,5 +849,211 @@ func handleAdminKeyModelReplace(state *authState) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"models": keyModelsJSON(models)})
+	}
+}
+
+// loadReachableKey resolves one key of a provider and requires full reach. A
+// key the caller does not own is the same 404 a missing key gets.
+func loadReachableKey(c *gin.Context, q providerstore.Querier, identity *adminIdentity, providerID, keyID string, forUpdate bool) (providerstore.KeyRecord, bool) {
+	record, err := providerstore.GetProviderKey(c.Request.Context(), q, providerID, keyID, forUpdate)
+	if err != nil {
+		if errors.Is(err, providerstore.ErrKeyNotFound) || isInvalidUUID(err) {
+			adminNotFoundResponse(c)
+			return providerstore.KeyRecord{}, false
+		}
+		adminAPIError(c, http.StatusInternalServerError, "internal_error", "read provider key failed")
+		return providerstore.KeyRecord{}, false
+	}
+	if keyReachFor(identity, &record.KeyRow) != keyReachFull {
+		adminNotFoundResponse(c)
+		return providerstore.KeyRecord{}, false
+	}
+	return record, true
+}
+
+// providerModelJSON is one key model plus the key metadata the console needs to
+// show and move it. The credential never leaves the server.
+func providerModelJSON(record *providerstore.KeyRecord, model providerstore.KeyModel) gin.H {
+	fallbacks := model.Fallbacks
+	if fallbacks == nil {
+		fallbacks = []string{}
+	}
+	statuses := model.FallbackStatuses
+	if statuses == nil {
+		statuses = []int{}
+	}
+	var ownerID any
+	if record.OwnerID != "" {
+		ownerID = record.OwnerID
+	}
+	var last4 any
+	if record.SecretLast4 != "" {
+		last4 = record.SecretLast4
+	}
+	return gin.H{
+		"alias":             model.Alias,
+		"upstream_model":    model.UpstreamModel,
+		"hidden":            model.Hidden,
+		"fallbacks":         fallbacks,
+		"fallback_statuses": statuses,
+		"allow_shadow":      model.AllowShadow,
+		"legacy_position":   model.LegacyPosition,
+		"key_id":            record.ID,
+		"key_name":          record.Name,
+		"key_auth_scheme":   record.AuthScheme,
+		"key_last4":         last4,
+		"key_owner_id":      ownerID,
+	}
+}
+
+// handleAdminProviderModelList lists every model the caller may manage for one
+// provider, each with the key that serves it.
+func handleAdminProviderModelList(state *authState) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		identity := adminIdentityOf(c)
+		providerID := strings.TrimSpace(c.Param("id"))
+		if exists, err := providerstore.ProviderExists(ctx, state.pool, providerID); err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "read provider failed")
+			return
+		} else if !exists {
+			adminNotFoundResponse(c)
+			return
+		}
+		records, err := providerstore.ListProviderKeysVisibleTo(ctx, state.pool, providerID, identity.UserID)
+		if err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "read provider keys failed")
+			return
+		}
+		models := make([]gin.H, 0)
+		for i := range records {
+			if keyReachFor(identity, &records[i].KeyRow) != keyReachFull {
+				continue
+			}
+			rows, err := providerstore.ListKeyModels(ctx, state.pool, records[i].ID)
+			if err != nil {
+				adminAPIError(c, http.StatusInternalServerError, "internal_error", "read provider models failed")
+				return
+			}
+			for _, model := range rows {
+				models = append(models, providerModelJSON(&records[i], model))
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{"models": models})
+	}
+}
+
+type providerModelRequest struct {
+	KeyID            string   `json:"key_id"`
+	FromKeyID        string   `json:"from_key_id"`
+	Alias            string   `json:"alias"`
+	UpstreamModel    string   `json:"upstream_model"`
+	Hidden           bool     `json:"hidden"`
+	Fallbacks        []string `json:"fallbacks"`
+	FallbackStatuses []int    `json:"fallback_statuses"`
+	AllowShadow      bool     `json:"allow_shadow"`
+	LegacyPosition   int      `json:"legacy_position"`
+}
+
+// handleAdminProviderModelUpsert writes one model onto the key named in the
+// body. A non-empty from_key_id moves that row, so a model changes key without
+// ever disappearing from both.
+func handleAdminProviderModelUpsert(state *authState) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		identity := adminIdentityOf(c)
+		providerID := strings.TrimSpace(c.Param("id"))
+		var body providerModelRequest
+		if !decodeKeyRequest(c, &body) {
+			return
+		}
+		body.KeyID = strings.TrimSpace(body.KeyID)
+		body.FromKeyID = strings.TrimSpace(body.FromKeyID)
+		if body.KeyID == "" {
+			adminFieldError(c, http.StatusBadRequest, "key_id", "key_id is required")
+			return
+		}
+		tx, err := state.pool.Begin(ctx)
+		if err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "begin model transaction failed")
+			return
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }() //nolint:errcheck // best-effort rollback after an aborted write
+		record, ok := loadReachableKey(c, tx, identity, providerID, body.KeyID, false)
+		if !ok {
+			return
+		}
+		model := providerstore.KeyModel{
+			Alias:            body.Alias,
+			UpstreamModel:    body.UpstreamModel,
+			Hidden:           body.Hidden,
+			Fallbacks:        body.Fallbacks,
+			FallbackStatuses: body.FallbackStatuses,
+			AllowShadow:      body.AllowShadow,
+			LegacyPosition:   body.LegacyPosition,
+		}
+		if err := providerstore.UpsertKeyModel(ctx, tx, record.KeyRow, body.FromKeyID, model); err != nil {
+			switch {
+			case errors.Is(err, providerstore.ErrInvalidConfig):
+				adminFieldError(c, http.StatusUnprocessableEntity, "models", strings.TrimPrefix(err.Error(), "providerstore: "))
+			case errors.Is(err, providerstore.ErrKeyModelNotFound):
+				adminNotFoundResponse(c)
+			default:
+				adminKeyStoreError(c, err)
+			}
+			return
+		}
+		if err := tx.Commit(ctx); err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "commit model transaction failed")
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"model": providerModelJSON(&record, model)})
+	}
+}
+
+// handleAdminProviderModelDelete removes one model from the key named in the
+// body.
+func handleAdminProviderModelDelete(state *authState) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		identity := adminIdentityOf(c)
+		providerID := strings.TrimSpace(c.Param("id"))
+		var body struct {
+			KeyID string `json:"key_id"`
+			Alias string `json:"alias"`
+		}
+		if !decodeKeyRequest(c, &body) {
+			return
+		}
+		body.KeyID = strings.TrimSpace(body.KeyID)
+		body.Alias = strings.TrimSpace(body.Alias)
+		if body.KeyID == "" || body.Alias == "" {
+			adminFieldError(c, http.StatusBadRequest, "key_id", "key_id and alias are required")
+			return
+		}
+		tx, err := state.pool.Begin(ctx)
+		if err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "begin model transaction failed")
+			return
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }() //nolint:errcheck // best-effort rollback after an aborted write
+		record, ok := loadReachableKey(c, tx, identity, providerID, body.KeyID, true)
+		if !ok {
+			return
+		}
+		removed, err := providerstore.DeleteKeyModel(ctx, tx, record.ID, body.Alias)
+		if err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "delete model failed")
+			return
+		}
+		if !removed {
+			adminNotFoundResponse(c)
+			return
+		}
+		if err := tx.Commit(ctx); err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "commit model transaction failed")
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true})
 	}
 }

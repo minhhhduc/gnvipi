@@ -1,29 +1,26 @@
 import { toChildArray, type ComponentChildren, type VNode } from "preact";
 import { describe, expect, it, vi } from "vitest";
 import type { AdminUser } from "./auth";
-import type { KeyModel, ProviderKey } from "./types";
+import type { ProviderKey } from "./types";
 import { BaseUrlLine } from "../components/ui";
 import { formatProviderTestResult } from "../components/ProviderEditor";
 import {
   canDeleteKey,
   canEditKey,
-  canEditKeyModels,
   canManageProviders,
   canTestKey,
   canToggleKey,
   copyBaseUrl,
   keyCreatePayload,
   keyCredentialLabel,
-  keyDisablePayload,
-  keyModelsPayload,
   keyNameError,
   keyOwnerLabel,
   keyReach,
   keyUpdatePayload,
-  modelChoices,
+  managedModelDeletePayload,
+  managedModelPayload,
+  parseManagedModels,
   parseKeyList,
-  parseKeyModels,
-  toggleKeyModel,
 } from "./keys";
 
 function user(id: string, role: AdminUser["role"]): AdminUser {
@@ -55,19 +52,6 @@ function key(overrides: Partial<ProviderKey> = {}): ProviderKey {
     secret_last4: "abcd",
     has_key_env: false,
     has_key_ref: false,
-    ...overrides,
-  };
-}
-
-function model(overrides: Partial<KeyModel> = {}): KeyModel {
-  return {
-    alias: "vendor/model",
-    upstream_model: "vendor/model",
-    hidden: false,
-    fallbacks: [],
-    fallback_statuses: [],
-    allow_shadow: false,
-    legacy_position: 0,
     ...overrides,
   };
 }
@@ -156,26 +140,27 @@ describe("secret masking", () => {
 });
 
 describe("role gates", () => {
-  it("gives a superuser full reach and confines everyone else to their own keys", () => {
-    expect(keyReach(superuser, key({ owner_id: "someone-else" }))).toBe("full");
+  it("limits reach to own keys and gives superusers shared-key access", () => {
+    expect(keyReach(superuser, key({ owner_id: superuser.id }))).toBe("full");
+    expect(keyReach(superuser, key({ owner_id: null }))).toBe("full");
+    expect(keyReach(superuser, key({ owner_id: regular.id }))).toBe("none");
     expect(keyReach(admin, key({ owner_id: admin.id }))).toBe("full");
-    expect(keyReach(admin, key({ owner_id: regular.id }))).toBe("disable");
+    expect(keyReach(admin, key({ owner_id: null }))).toBe("none");
+    expect(keyReach(admin, key({ owner_id: regular.id }))).toBe("none");
     expect(keyReach(regular, key({ owner_id: regular.id }))).toBe("full");
-    expect(keyReach(regular, key({ owner_id: "someone-else" }))).toBe("none");
     expect(keyReach(regular, key({ owner_id: null }))).toBe("none");
+    expect(keyReach(regular, key({ owner_id: "someone-else" }))).toBe("none");
   });
 
-  it("gates provider management and foreign-key actions", () => {
+  it("gates provider management and own-key actions", () => {
     expect(canManageProviders("superuser")).toBe(true);
     expect(canManageProviders("admin")).toBe(true);
     expect(canManageProviders("user")).toBe(false);
 
     expect(canEditKey("full")).toBe(true);
-    expect(canEditKey("disable")).toBe(false);
-    expect(canTestKey("disable")).toBe(false);
-    expect(canDeleteKey("disable")).toBe(false);
-    expect(canEditKeyModels("disable")).toBe(false);
-    expect(canToggleKey("disable")).toBe(true);
+    expect(canTestKey("full")).toBe(true);
+    expect(canDeleteKey("full")).toBe(true);
+    expect(canToggleKey("full")).toBe(true);
     expect(canToggleKey("none")).toBe(false);
   });
 
@@ -253,6 +238,15 @@ describe("key payload building", () => {
       auth_scheme: "none",
       owner_id: null,
     });
+    expect(
+      keyCreatePayload({ name: "shared", enabled: true, authScheme: "bearer", secret: "sk-shared" }, { shared: true }),
+    ).toEqual({
+      name: "shared",
+      enabled: true,
+      auth_scheme: "bearer",
+      secret: "sk-shared",
+      owner_id: null,
+    });
     expect(keyCreatePayload({ name: "own", enabled: true, authScheme: "none" })).not.toHaveProperty("owner_id");
   });
 
@@ -273,42 +267,12 @@ describe("key payload building", () => {
       keyCreatePayload({ name: "k", enabled: true, authScheme: "bearer", keyEnv: "ENV", keyRef: "ref", allowKeyRef: true }),
     ).toThrow("Use either key_env or key_ref, not both");
   });
-
-  it("keeps the admin disable patch minimal", () => {
-    expect(keyDisablePayload()).toEqual({ enabled: false });
-  });
 });
 
-describe("per-key model selection", () => {
-  it("adds and removes a selected model without duplicating it", () => {
-    const added = toggleKeyModel([], { alias: "vendor/model", upstream_model: "" }, true);
-    expect(added).toEqual([model()]);
-    expect(toggleKeyModel(added, { alias: "vendor/model", upstream_model: "other" }, true)).toEqual(added);
-    expect(toggleKeyModel(added, { alias: "vendor/model", upstream_model: "other" }, false)).toEqual([]);
-  });
-
-  it("keeps a wildcard upstream empty and defaults an exact alias upstream", () => {
-    expect(toggleKeyModel([], { alias: "vendor/*", upstream_model: "" }, true)[0].upstream_model).toBe("");
-    expect(toggleKeyModel([], { alias: "vendor/model", upstream_model: "" }, true)[0].upstream_model).toBe("vendor/model");
-  });
-
-  it("offers only provider aliases that are not already on the key", () => {
+describe("managed model rows", () => {
+  it("parses each model with the key that serves it", () => {
     expect(
-      modelChoices(
-        [
-          { alias: "a", upstream_model: "a-up" },
-          { alias: "a", upstream_model: "duplicate" },
-          { alias: "b", upstream_model: "" },
-          { alias: "", upstream_model: "blank" },
-        ],
-        [model({ alias: "b" })],
-      ),
-    ).toEqual([{ alias: "a", upstream_model: "a-up" }]);
-  });
-
-  it("parses key models with safe defaults", () => {
-    expect(
-      parseKeyModels({
+      parseManagedModels({
         models: [
           {
             alias: "vendor/*",
@@ -318,9 +282,14 @@ describe("per-key model selection", () => {
             fallback_statuses: [429],
             allow_shadow: true,
             legacy_position: 2,
+            key_id: "key-1",
+            key_name: "primary",
+            key_auth_scheme: "bearer",
+            key_last4: "abcd",
+            key_owner_id: "user-1",
             secret: "ignored",
           },
-          { alias: "b" },
+          { alias: "b", key_id: "key-2" },
         ],
       }),
     ).toEqual([
@@ -332,6 +301,11 @@ describe("per-key model selection", () => {
         fallback_statuses: [429],
         allow_shadow: true,
         legacy_position: 2,
+        key_id: "key-1",
+        key_name: "primary",
+        key_auth_scheme: "bearer",
+        key_last4: "abcd",
+        key_owner_id: "user-1",
       },
       {
         alias: "b",
@@ -341,24 +315,35 @@ describe("per-key model selection", () => {
         fallback_statuses: [],
         allow_shadow: false,
         legacy_position: 0,
+        key_id: "key-2",
+        key_name: "",
+        key_auth_scheme: "",
+        key_last4: null,
+        key_owner_id: null,
       },
     ]);
   });
 
-  it("builds the replace payload with trimmed aliases and explicit arrays", () => {
-    expect(keyModelsPayload([model({ alias: " vendor/model ", fallbacks: undefined as unknown as string[] })])).toEqual({
-      models: [
-        {
-          alias: "vendor/model",
-          upstream_model: "vendor/model",
-          hidden: false,
-          fallbacks: [],
-          fallback_statuses: [],
-          allow_shadow: false,
-          legacy_position: 0,
-        },
-      ],
+  it("builds a move payload with the source key", () => {
+    expect(
+      managedModelPayload({ keyId: "key-2", fromKeyId: "key-1", alias: " vendor/model ", upstreamModel: "" }),
+    ).toEqual({
+      key_id: "key-2",
+      from_key_id: "key-1",
+      alias: "vendor/model",
+      upstream_model: "vendor/model",
+      hidden: false,
+      fallbacks: [],
+      fallback_statuses: [],
+      allow_shadow: false,
+      legacy_position: 0,
     });
+    expect(managedModelPayload({ keyId: "key-2", alias: "vendor/*", upstreamModel: "" })).not.toHaveProperty("from_key_id");
+    expect(() => managedModelPayload({ keyId: "key-2", alias: " ", upstreamModel: "" })).toThrow("Model is required");
+  });
+
+  it("builds the delete payload", () => {
+    expect(managedModelDeletePayload("key-1", " vendor/model ")).toEqual({ key_id: "key-1", alias: "vendor/model" });
   });
 });
 

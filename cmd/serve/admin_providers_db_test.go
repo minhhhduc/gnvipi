@@ -458,15 +458,14 @@ func TestDBAdminProviders_AliasConcurrency(t *testing.T) {
 			okCount++
 		case http.StatusConflict:
 			conflictCount++
-			if fields := fieldErrorFields(decodeBody(t, res)); len(fields) != 1 || fields[0] != "alias" {
-				t.Fatalf("conflict field_errors = %v, want [alias] (body %s)", fields, res.Body.String())
-			}
 		default:
 			t.Fatalf("concurrent alias write = %d (body %s)", res.Code, res.Body.String())
 		}
 	}
-	if okCount != 1 || conflictCount != 1 {
-		t.Fatalf("alias race = %d ok / %d conflict, want exactly one of each", okCount, conflictCount)
+	// Aliases are per key, so two keys of one owner may take the same alias
+	// concurrently without a conflict.
+	if okCount != 2 || conflictCount != 0 {
+		t.Fatalf("alias race across keys = %d ok / %d conflict, want both to succeed", okCount, conflictCount)
 	}
 }
 

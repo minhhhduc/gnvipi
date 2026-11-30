@@ -208,6 +208,26 @@ func TestRouterSharedNoneKey(t *testing.T) {
 	}
 }
 
+func TestRouterSharedKeyCarriesCredential(t *testing.T) {
+	ring := testKeyring(t)
+	key := sealKey(t, ring, testKey("ks", "p1", "", SchemeBearer), []byte("shared-secret"))
+	rows := Rows{
+		Providers: []ProviderRow{validProviderRow("p1", true)},
+		Keys:      []KeyRow{key},
+		KeyModels: []KeyModelRow{exactModel("ks", "p1", "", "shared-cred", "up")},
+	}
+	route, err := routerFor(t, rows, StoreOptions{Keyring: ring}).Resolve(context.Background(), "not-the-owner", "shared-cred", "openai-chat")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if route.KeyID != "ks" || route.OwnerID != "" {
+		t.Fatalf("route = key %q owner %q, want the shared key", route.KeyID, route.OwnerID)
+	}
+	if route.Provider.Auth.Scheme != provider.AuthBearer || route.Provider.Auth.Key != "shared-secret" {
+		t.Fatalf("auth = %+v, want the shared key's bearer credential", route.Provider.Auth)
+	}
+}
+
 func TestRouterHiddenModelAndMapping(t *testing.T) {
 	base := func() Rows {
 		return Rows{

@@ -91,18 +91,13 @@ func providerNotFound(c *gin.Context, id string, user bool) {
 	c.JSON(http.StatusNotFound, gin.H{"error": fmt.Sprintf("provider %q not found", id)})
 }
 
-// providerView projects committed rows through LegacyView. A regular user sees
-// only their own and shared keys and a metadata-only provider shape.
+// providerView projects committed rows through LegacyView. Every caller,
+// superuser included, sees only its own keys plus shared keys; a regular user
+// additionally gets a metadata-only provider shape.
 func providerView(ctx context.Context, q providerstore.Querier, row *providerstore.ProviderRow, identity *adminIdentity) (gatewayprovider.Provider, error) {
-	var records []providerstore.KeyRecord
-	var err error
-	if userProviderReader(identity) {
-		// A regular user only needs shared keys plus their own; loading every
-		// owner's ciphertext would defeat the #203 visibility invariant.
-		records, err = providerstore.ListProviderKeysVisibleTo(ctx, q, row.ID, identity.UserID)
-	} else {
-		records, err = providerstore.ListProviderKeys(ctx, q, row.ID, "")
-	}
+	// A caller never loads another owner's ciphertext: only its own keys and
+	// the shared keys are visible.
+	records, err := providerstore.ListProviderKeysVisibleTo(ctx, q, row.ID, identity.UserID)
 	if err != nil {
 		return gatewayprovider.Provider{}, err
 	}
@@ -114,16 +109,13 @@ func providerView(ctx context.Context, q providerstore.Querier, row *providersto
 	for i := range records {
 		keys[i] = records[i].KeyRow
 	}
-	opts := providerstore.LegacyViewOptions{IncludeKeyEnv: true, IncludeKeyRef: true}
-	if userProviderReader(identity) {
-		visible := make([]string, 0, len(keys))
-		for i := range keys {
-			if keys[i].OwnerID == "" || sameUserID(keys[i].OwnerID, identity.UserID) {
-				visible = append(visible, keys[i].ID)
-			}
+	visible := make([]string, 0, len(keys))
+	for i := range keys {
+		if keys[i].OwnerID == "" || sameUserID(keys[i].OwnerID, identity.UserID) {
+			visible = append(visible, keys[i].ID)
 		}
-		opts.VisibleKeyIDs = visible
 	}
+	opts := providerstore.LegacyViewOptions{IncludeKeyEnv: true, IncludeKeyRef: true, VisibleKeyIDs: visible}
 	view, err := providerstore.LegacyView(*row, keys, models, opts)
 	if err != nil {
 		return gatewayprovider.Provider{}, err
@@ -343,7 +335,7 @@ func handleDBAdminAPIUpdateProvider(c *gin.Context, state *authState) {
 	// []) is a provider-level write. The console echoes the current aggregate,
 	// so an unchanged list is not a write and must not trip the multi-key 409.
 	if pv.Models != nil {
-		unchanged, err := providerModelsUnchanged(ctx, tx, id, pv.Models)
+		unchanged, err := providerModelsUnchanged(ctx, tx, id, adminIdentityOf(c), pv.Models)
 		if err != nil {
 			adminAPIError(c, http.StatusInternalServerError, "internal_error", "read provider models failed")
 			return
@@ -425,23 +417,28 @@ func handleDBAdminAPITestProvider(c *gin.Context, state *authState) {
 		return
 	}
 	if len(records) > 0 {
-		keys := make([]providerstore.KeyRow, len(records))
+		identity := adminIdentityOf(c)
+		reachable := make([]providerstore.KeyRow, 0, len(records))
 		for i := range records {
-			keys[i] = records[i].KeyRow
+			if keyReachFor(identity, &records[i].KeyRow) == keyReachFull {
+				reachable = append(reachable, records[i].KeyRow)
+			}
 		}
-		key := providerstore.SortedKeys(keys)[0]
-		if key.AuthScheme != providerstore.SchemeNone {
-			credential, err := providerstore.ResolveKeyCredential(ctx, key, state.keyring, nil)
-			if err != nil {
-				if errors.Is(err, providerstore.ErrMissingMasterKey) {
-					adminAPIError(c, http.StatusInternalServerError, "credential_unavailable", "stored key material cannot be decrypted")
+		if len(reachable) > 0 {
+			key := providerstore.SortedKeys(reachable)[0]
+			if key.AuthScheme != providerstore.SchemeNone {
+				credential, err := providerstore.ResolveKeyCredential(ctx, key, state.keyring, nil)
+				if err != nil {
+					if errors.Is(err, providerstore.ErrMissingMasterKey) {
+						adminAPIError(c, http.StatusInternalServerError, "credential_unavailable", "stored key material cannot be decrypted")
+						return
+					}
+					adminFieldError(c, http.StatusUnprocessableEntity, "credential", strings.TrimPrefix(err.Error(), "providerstore: "))
 					return
 				}
-				adminFieldError(c, http.StatusUnprocessableEntity, "credential", strings.TrimPrefix(err.Error(), "providerstore: "))
+				c.JSON(http.StatusOK, probeKeyCredential(ctx, &definition, &key, credential))
 				return
 			}
-			c.JSON(http.StatusOK, probeKeyCredential(ctx, &definition, &key, credential))
-			return
 		}
 	}
 	c.JSON(http.StatusOK, testProviderConnection(ctx, &definition))
@@ -496,12 +493,14 @@ func applyProviderAuth(c *gin.Context, ctx context.Context, tx pgx.Tx, state *au
 		return false
 	}
 	var target *providerstore.KeyRecord
-	if len(existing) > 0 {
-		keys := make([]providerstore.KeyRow, len(existing))
-		for i := range existing {
-			keys[i] = existing[i].KeyRow
+	reachable := make([]providerstore.KeyRow, 0, len(existing))
+	for i := range existing {
+		if keyReachFor(identity, &existing[i].KeyRow) == keyReachFull {
+			reachable = append(reachable, existing[i].KeyRow)
 		}
-		first := providerstore.SortedKeys(keys)[0]
+	}
+	if len(reachable) > 0 {
+		first := providerstore.SortedKeys(reachable)[0]
 		for i := range existing {
 			if existing[i].ID == first.ID {
 				target = &existing[i]
@@ -625,30 +624,17 @@ func keyAuditDetails(record *providerstore.KeyRecord) map[string]any {
 }
 
 // providerModelsWritable applies the per-key reach rules to a provider-level
-// models write: a superuser may write any key, an admin only its own or a shared
-// key, and a user only its own.
+// models write: only a key the caller fully owns (or a shared key, for a
+// superuser) accepts the write.
 func providerModelsWritable(identity *adminIdentity, key *providerstore.KeyRow) bool {
-	if identity == nil {
-		return false
-	}
-	if identity.Role.AtLeast(auth.RoleSuperuser) {
-		return true
-	}
-	switch identity.Role {
-	case auth.RoleAdmin:
-		return key.OwnerID == "" || sameUserID(key.OwnerID, identity.UserID)
-	case auth.RoleUser:
-		return key.OwnerID != "" && sameUserID(key.OwnerID, identity.UserID)
-	default:
-		return false
-	}
+	return keyReachFor(identity, key) == keyReachFull
 }
 
 // providerModelsUnchanged reports whether a provider-level models list is the
 // console echoing the current aggregate. Such an echo is not a write and must
 // not trip the multi-key 409.
-func providerModelsUnchanged(ctx context.Context, q providerstore.Querier, providerID string, models []gatewayprovider.ModelMapping) (bool, error) {
-	records, err := providerstore.ListProviderKeys(ctx, q, providerID, "")
+func providerModelsUnchanged(ctx context.Context, q providerstore.Querier, providerID string, identity *adminIdentity, models []gatewayprovider.ModelMapping) (bool, error) {
+	records, err := providerstore.ListProviderKeysVisibleTo(ctx, q, providerID, identity.UserID)
 	if err != nil {
 		return false, err
 	}
@@ -698,7 +684,19 @@ func replaceProviderModels(c *gin.Context, ctx context.Context, tx pgx.Tx, provi
 	for i := range records {
 		keys[i] = records[i].KeyRow
 	}
-	target, err := providerstore.LegacyModelsTarget(keys, providerstore.LegacyViewOptions{})
+	// A provider-level write targets only a key the caller fully reaches; a
+	// foreign key and, for a non-superuser, a shared key are never written.
+	reachable := make([]providerstore.KeyRow, 0, len(keys))
+	for i := range keys {
+		if keyReachFor(identity, &keys[i]) == keyReachFull {
+			reachable = append(reachable, keys[i])
+		}
+	}
+	if len(reachable) == 0 && len(keys) > 0 {
+		adminAPIError(c, http.StatusForbidden, "forbidden", "this key belongs to another user")
+		return false
+	}
+	target, err := providerstore.LegacyModelsTarget(reachable, providerstore.LegacyViewOptions{})
 	if err != nil {
 		if errors.Is(err, providerstore.ErrModelsAmbiguous) {
 			adminFieldError(c, http.StatusConflict, "models", providerModelsGuidance)
@@ -733,7 +731,7 @@ func replaceProviderModels(c *gin.Context, ctx context.Context, tx pgx.Tx, provi
 	if err := providerstore.ReplaceKeyModels(ctx, tx, key, rows); err != nil {
 		switch {
 		case errors.Is(err, providerstore.ErrDuplicateKeyAlias):
-			adminFieldError(c, http.StatusConflict, "alias", "this alias is already used in the same owner scope")
+			adminFieldError(c, http.StatusConflict, "alias", "this alias is already used on this key")
 		case errors.Is(err, providerstore.ErrInvalidConfig):
 			adminFieldError(c, http.StatusUnprocessableEntity, "models", strings.TrimPrefix(err.Error(), "providerstore: "))
 		default:

@@ -191,13 +191,17 @@ func TestDBAdminKeys_RoleMatrix(t *testing.T) {
 	}
 	assertNoKeySecretMaterial(t, listed)
 
-	ownerKey := createTestKey(t, h, bearer(h.token), gin.H{
+	// A key is always created for the caller; a superuser cannot create one for
+	// another account either.
+	res = makeRequest(t, h.engine, http.MethodPost, keysPath(""), gin.H{
 		"name": "owner managed", "secret": keyTestSecret, "owner_id": user.userID,
-	})
-	ownerKeyID, _ := ownerKey["id"].(string)
-	// The key the owner created for this user belongs to the user, so the user
-	// reads it normally. A key owned by the admin stays invisible.
-	res = makeRequest(t, h.engine, http.MethodGet, keysPath(ownerKeyID), nil, user.headers)
+	}, bearer(h.token))
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("superuser create key for another owner = %d, want 403 (body %s)", res.Code, res.Body.String())
+	}
+
+	userKeyID, _ := userKey["id"].(string)
+	res = makeRequest(t, h.engine, http.MethodGet, keysPath(userKeyID), nil, user.headers)
 	if res.Code != http.StatusOK || decodeBody(t, res)["owner_id"] != user.userID {
 		t.Fatalf("user read own key = %d %s, want 200", res.Code, res.Body.String())
 	}
@@ -221,54 +225,42 @@ func TestDBAdminKeys_RoleMatrix(t *testing.T) {
 		}
 	}
 	res = makeRequest(t, h.engine, http.MethodGet, keysPath(""), nil, user.headers)
-	if items, _ := decodeBody(t, res)["keys"].([]any); len(items) != 2 {
-		t.Fatalf("user list after owner assignment = %v, want the two keys the user owns", items)
+	if items, _ := decodeBody(t, res)["keys"].([]any); len(items) != 1 {
+		t.Fatalf("user list = %v, want only the caller's key (shared keys are not listed)", items)
 	}
 
-	res = makeRequest(t, h.engine, http.MethodGet, keysPath(ownerKeyID), nil, admin.headers)
-	if res.Code != http.StatusOK {
-		t.Fatalf("admin read user key = %d, want 200 (body %s)", res.Code, res.Body.String())
-	}
-	assertNoKeySecretMaterial(t, decodeBody(t, res))
-	res = makeRequest(t, h.engine, http.MethodPut, keysPath(ownerKeyID), gin.H{"enabled": false}, admin.headers)
-	if res.Code != http.StatusOK || decodeBody(t, res)["enabled"] != false {
-		t.Fatalf("admin disable user key = %d %s, want 200 disabled", res.Code, res.Body.String())
-	}
-	for _, body := range []gin.H{
-		{"secret": "sk-issue203-admin-replacement"},
-		{"name": "admin rename"},
-		{"enabled": true},
-		{"auth_scheme": "none"},
-		{"clear_secret": true},
-		{"key_env": "GNVIPI_KEY_ADMIN"},
-	} {
-		res = makeRequest(t, h.engine, http.MethodPut, keysPath(ownerKeyID), body, admin.headers)
-		if res.Code != http.StatusForbidden {
-			t.Fatalf("admin update user key with %v = %d, want 403 (body %s)", body, res.Code, res.Body.String())
-		}
-	}
-	res = makeRequest(t, h.engine, http.MethodDelete, keysPath(ownerKeyID), nil, admin.headers)
-	if res.Code != http.StatusForbidden {
-		t.Fatalf("admin delete user key = %d, want 403 (body %s)", res.Code, res.Body.String())
-	}
-	res = makeRequest(t, h.engine, http.MethodPost, keysPath(ownerKeyID)+"/test", nil, admin.headers)
-	if res.Code != http.StatusForbidden {
-		t.Fatalf("admin test user key = %d, want 403 (body %s)", res.Code, res.Body.String())
-	}
-
+	// The operator manages its own keys and the shared ones, never a user's key.
+	shared := createTestKey(t, h, bearer(h.token), gin.H{
+		"name": "shared", "auth_scheme": "none", "owner_id": nil,
+	})
+	sharedID, _ := shared["id"].(string)
 	res = makeRequest(t, h.engine, http.MethodGet, keysPath(""), nil, bearer(h.token))
 	if res.Code != http.StatusOK {
-		t.Fatalf("owner list keys = %d, want 200 (body %s)", res.Code, res.Body.String())
+		t.Fatalf("superuser list keys = %d, want 200 (body %s)", res.Code, res.Body.String())
 	}
-	if items, _ := decodeBody(t, res)["keys"].([]any); len(items) != 3 {
-		t.Fatalf("owner list = %v, want every key in the deployment", items)
+	if items, _ := decodeBody(t, res)["keys"].([]any); len(items) != 1 {
+		t.Fatalf("superuser list = %v, want only its shared key", items)
 	}
-	res = makeRequest(t, h.engine, http.MethodPut, keysPath(ownerKeyID), gin.H{"name": "owner renamed"}, bearer(h.token))
-	if res.Code != http.StatusOK || decodeBody(t, res)["name"] != "owner renamed" {
-		t.Fatalf("owner update user key = %d %s, want renamed", res.Code, res.Body.String())
+	res = makeRequest(t, h.engine, http.MethodPut, keysPath(sharedID), gin.H{"enabled": false}, bearer(h.token))
+	if res.Code != http.StatusOK || decodeBody(t, res)["enabled"] != false {
+		t.Fatalf("superuser disable shared key = %d %s, want 200 disabled", res.Code, res.Body.String())
 	}
-
-	userKeyID, _ := userKey["id"].(string)
+	for _, call := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodGet, keysPath(userKeyID), nil},
+		{http.MethodPut, keysPath(userKeyID), gin.H{"name": "owner renamed"}},
+		{http.MethodPut, keysPath(userKeyID), gin.H{"enabled": false}},
+		{http.MethodDelete, keysPath(userKeyID), nil},
+		{http.MethodPost, keysPath(userKeyID) + "/test", nil},
+	} {
+		res = makeRequest(t, h.engine, call.method, call.path, call.body, bearer(h.token))
+		if res.Code != http.StatusNotFound {
+			t.Fatalf("superuser %s user key = %d, want 404 (body %s)", call.method, res.Code, res.Body.String())
+		}
+	}
 	res = makeRequest(t, h.engine, http.MethodDelete, keysPath(userKeyID), nil, user.headers)
 	if res.Code != http.StatusNoContent {
 		t.Fatalf("user delete own key = %d, want 204 (body %s)", res.Code, res.Body.String())
@@ -420,6 +412,128 @@ func TestDBAdminKeys_UpdateKeepsSecretAndExplicitClear(t *testing.T) {
 	assertNoKeySecretMaterial(t, rotated)
 }
 
+// TestDBAdminKeys_AliasUniquenessPerKey pins the reported user-account bug:
+// an alias belongs to a key, so a second key of the same account may carry the
+// same alias. A duplicate inside one key still conflicts.
+func TestDBAdminKeys_AliasUniquenessPerKey(t *testing.T) {
+	h := newDBAdminHarness(t)
+	insertTestProvider(t, h, keyTestProviderURL)
+	user := prepareKeyActor(t, h, "alias-user", auth.RoleUser)
+
+	first := createTestKey(t, h, user.headers, gin.H{"name": "first", "secret": keyTestSecret})
+	second := createTestKey(t, h, user.headers, gin.H{"name": "second", "secret": keyTestSecret})
+	for _, key := range []map[string]any{first, second} {
+		res := makeRequest(t, h.engine, http.MethodPut, keysPath(key["id"].(string))+"/models", gin.H{
+			"models": []gin.H{{"alias": "reused-alias", "upstream_model": "upstream"}},
+		}, user.headers)
+		if res.Code != http.StatusOK {
+			t.Fatalf("alias on %v = %d, want 200 (body %s)", key["name"], res.Code, res.Body.String())
+		}
+	}
+	res := makeRequest(t, h.engine, http.MethodPut, keysPath(first["id"].(string))+"/models", gin.H{
+		"models": []gin.H{
+			{"alias": "duplicate", "upstream_model": "a"},
+			{"alias": "duplicate", "upstream_model": "b"},
+		},
+	}, user.headers)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("duplicate alias in one payload = %d, want 400 (body %s)", res.Code, res.Body.String())
+	}
+	assertFieldError(t, decodeBody(t, res), "alias")
+}
+
+// TestDBAdminProviderModels_ModelCentricCRUD pins the model/key mechanism: a
+// model is one row that names the key serving it, and changing the key moves
+// the row instead of duplicating it.
+func TestDBAdminProviderModels_ModelCentricCRUD(t *testing.T) {
+	h := newDBAdminHarness(t)
+	insertTestProvider(t, h, keyTestProviderURL)
+	user := prepareKeyActor(t, h, "model-user", auth.RoleUser)
+	keyA := createTestKey(t, h, user.headers, gin.H{"name": "a", "secret": keyTestSecret})
+	keyB := createTestKey(t, h, user.headers, gin.H{"name": "b", "secret": keyTestSecret})
+	keyAID, _ := keyA["id"].(string)
+	keyBID, _ := keyB["id"].(string)
+	const modelsPath = "/admin/api/providers/" + keyTestProviderID + "/models"
+
+	modelRows := func() []any {
+		t.Helper()
+		res := makeRequest(t, h.engine, http.MethodGet, modelsPath, nil, user.headers)
+		if res.Code != http.StatusOK {
+			t.Fatalf("list models = %d (body %s)", res.Code, res.Body.String())
+		}
+		rows, _ := decodeBody(t, res)["models"].([]any)
+		return rows
+	}
+	if rows := modelRows(); len(rows) != 0 {
+		t.Fatalf("initial models = %v, want none", rows)
+	}
+
+	res := makeRequest(t, h.engine, http.MethodPut, modelsPath, gin.H{
+		"key_id": keyAID, "alias": "m/1", "upstream_model": "up-one",
+	}, user.headers)
+	if res.Code != http.StatusOK {
+		t.Fatalf("add model = %d (body %s)", res.Code, res.Body.String())
+	}
+	if rows := modelRows(); len(rows) != 1 || decodeBody(t, res)["model"].(map[string]any)["key_id"] != keyAID {
+		t.Fatalf("models after add = %v, want one row on key a", rows)
+	}
+
+	// Moving the row to key b removes it from key a in the same write.
+	res = makeRequest(t, h.engine, http.MethodPut, modelsPath, gin.H{
+		"key_id": keyBID, "from_key_id": keyAID, "alias": "m/1", "upstream_model": "up-moved",
+	}, user.headers)
+	if res.Code != http.StatusOK {
+		t.Fatalf("move model = %d (body %s)", res.Code, res.Body.String())
+	}
+	rows := modelRows()
+	if len(rows) != 1 {
+		t.Fatalf("models after move = %v, want one row", rows)
+	}
+	row := rows[0].(map[string]any)
+	if row["key_id"] != keyBID || row["upstream_model"] != "up-moved" {
+		t.Fatalf("moved row = %v, want key b with the new upstream", row)
+	}
+
+	// The same alias on another key of the same owner is a separate model.
+	res = makeRequest(t, h.engine, http.MethodPut, modelsPath, gin.H{
+		"key_id": keyAID, "alias": "m/1", "upstream_model": "up-own",
+	}, user.headers)
+	if res.Code != http.StatusOK {
+		t.Fatalf("add same alias on another key = %d (body %s)", res.Code, res.Body.String())
+	}
+	if rows := modelRows(); len(rows) != 2 {
+		t.Fatalf("models after reusing the alias = %v, want two rows", rows)
+	}
+
+	res = makeRequest(t, h.engine, http.MethodDelete, modelsPath, gin.H{"key_id": keyBID, "alias": "m/1"}, user.headers)
+	if res.Code != http.StatusOK {
+		t.Fatalf("delete model = %d (body %s)", res.Code, res.Body.String())
+	}
+	if rows := modelRows(); len(rows) != 1 {
+		t.Fatalf("models after delete = %v, want the other key's row", rows)
+	}
+
+	// A key the caller does not own is the same 404 a missing key gets.
+	rootKey := createTestKey(t, h, bearer(h.token), gin.H{"name": "root", "secret": keyTestSecret})
+	res = makeRequest(t, h.engine, http.MethodPut, modelsPath, gin.H{
+		"key_id": rootKey["id"], "alias": "foreign", "upstream_model": "up",
+	}, user.headers)
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("add model on a foreign key = %d, want 404 (body %s)", res.Code, res.Body.String())
+	}
+	res = makeRequest(t, h.engine, http.MethodDelete, modelsPath, gin.H{"key_id": keyAID, "alias": "missing"}, user.headers)
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("delete missing model = %d, want 404 (body %s)", res.Code, res.Body.String())
+	}
+
+	// The superuser's list is scoped to its own and shared keys, so the user's
+	// rows do not leak into it.
+	res = makeRequest(t, h.engine, http.MethodGet, modelsPath, nil, bearer(h.token))
+	if rows, _ := decodeBody(t, res)["models"].([]any); len(rows) != 0 {
+		t.Fatalf("superuser models = %v, want none for a user-only provider", rows)
+	}
+}
+
 func TestDBAdminKeys_BasicAuthSecret(t *testing.T) {
 	h := newDBAdminHarness(t)
 	insertTestProvider(t, h, keyTestProviderURL)
@@ -494,9 +608,9 @@ func TestDBAdminKeys_KeyLabelAndAliasScope(t *testing.T) {
 		t.Fatalf("second key id = %q, want a fresh id distinct from %v", secondID, first["id"])
 	}
 
-	userID := createContractUser(t, h, "key-dup-user", auth.RoleUser)
-	other := createTestKey(t, h, bearer(h.token), gin.H{
-		"name": "duplicate", "secret": keyTestSecret, "owner_id": userID,
+	user := prepareKeyActor(t, h, "key-dup-user", auth.RoleUser)
+	other := createTestKey(t, h, user.headers, gin.H{
+		"name": "duplicate", "secret": keyTestSecret,
 	})
 	otherID, _ := other["id"].(string)
 
@@ -532,10 +646,11 @@ func TestDBAdminKeys_KeyLabelAndAliasScope(t *testing.T) {
 		t.Fatalf("models = %v, want two mappings", models)
 	}
 
-	// Aliases live in a per-owner namespace, so a different owner may reuse one.
+	// Aliases are per key: another owner may reuse one, and two keys of the same
+	// owner may carry the same alias without a conflict.
 	res = makeRequest(t, h.engine, http.MethodPut, keysPath(otherID)+"/models", gin.H{
 		"models": []gin.H{{"alias": "gpt-issue203", "upstream_model": "gpt-4o"}},
-	}, bearer(h.token))
+	}, user.headers)
 	if res.Code != http.StatusOK {
 		t.Fatalf("alias reused in another owner scope = %d, want 200 (body %s)", res.Code, res.Body.String())
 	}
@@ -544,10 +659,9 @@ func TestDBAdminKeys_KeyLabelAndAliasScope(t *testing.T) {
 	res = makeRequest(t, h.engine, http.MethodPut, keysPath(secondID)+"/models", gin.H{
 		"models": []gin.H{{"alias": "gpt-issue203", "upstream_model": "gpt-4o"}},
 	}, bearer(h.token))
-	if res.Code != http.StatusConflict {
-		t.Fatalf("duplicate alias in one owner scope = %d, want 409 (body %s)", res.Code, res.Body.String())
+	if res.Code != http.StatusOK {
+		t.Fatalf("alias reused on a second key of one owner = %d, want 200 (body %s)", res.Code, res.Body.String())
 	}
-	assertFieldError(t, decodeBody(t, res), "alias")
 
 	res = makeRequest(t, h.engine, http.MethodPut, keysPath(firstID)+"/models", gin.H{
 		"models": []gin.H{
@@ -656,14 +770,23 @@ func TestDBAdminKeys_ValidationAndCredentialSources(t *testing.T) {
 		assertFieldError(t, decodeBody(t, res), "key_ref")
 	}
 
-	// A shared key must stay credential-free.
+	// A shared key carries its own credential: sharing it with every account
+	// does not remove the credential the provider requires. Its owner stays null
+	// and the credential is never returned.
 	res = makeRequest(t, h.engine, http.MethodPost, keysPath(""), gin.H{
 		"name": "shared bearer", "auth_scheme": "bearer", "secret": keyTestSecret, "owner_id": nil,
 	}, bearer(h.token))
-	if res.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("shared bearer key = %d, want 422 (body %s)", res.Code, res.Body.String())
+	if res.Code != http.StatusCreated {
+		t.Fatalf("shared bearer key = %d, want 201 (body %s)", res.Code, res.Body.String())
 	}
-	assertFieldError(t, decodeBody(t, res), "credential")
+	shared := decodeBody(t, res)
+	if shared["owner_id"] != nil {
+		t.Fatalf("shared key owner_id = %v, want null", shared["owner_id"])
+	}
+	if shared["has_secret"] != true || shared["auth_scheme"] != "bearer" {
+		t.Fatalf("shared key = %v, want a bearer key with a stored secret", shared)
+	}
+	assertNoKeySecretMaterial(t, shared)
 
 	// Unknown provider on create is a 404, not a foreign-key 500.
 	res = makeRequest(t, h.engine, http.MethodPost, "/admin/api/providers/ghost/keys", gin.H{"name": "x"}, bearer(h.token))

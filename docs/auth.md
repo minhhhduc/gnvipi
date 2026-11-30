@@ -15,13 +15,22 @@ Operational steps for PostgreSQL itself are in
   created with that user as owner.
 - A **provider** is global configuration. Its keys are rows in `provider_keys`,
   not fields on the provider.
-- A **personal key** has `owner_id` set. Only that user may route through it.
-- A **shared key** has `owner_id` NULL. Shared keys must use `auth_scheme =
-  none`, so a shared key never carries another user's credential. Only a
-  superuser may create one.
+- A **personal key** has `owner_id` set. Only that user may read or change it;
+  no other account, superuser and root included, reaches it.
+- A **shared key** has `owner_id` NULL. Only a superuser may create and manage
+  one, and every account may route through it. It may carry its own credential,
+  so the operator who shares it supplies something that reaches the provider;
+  callers never see that credential.
+- An account creates and manages only its own keys. A key cannot be created on
+  another account's behalf.
 - Routing never reads another user's key. If an alias exists but the caller has
   no usable key, the request returns 403; an unknown alias returns 404; an
   unresolvable credential returns 503.
+- The Models page is account-scoped: every account, superuser included, sees
+  only its own keys plus shared keys, so one account's aliases and credential
+  never appear in another account's provider view. Each model is one row and
+  names the key that serves it; changing that key moves the row instead of
+  duplicating it.
 - Deleting a user cascades their sessions and tokens and deletes their personal
   keys, with an audit entry. Shared keys are unaffected.
 - The last active superuser cannot be deleted, disabled or demoted. A database
@@ -64,8 +73,8 @@ order:
 
 1. Personal exact alias.
 2. Personal wildcard alias, longest prefix first.
-3. Shared `none` exact alias.
-4. Shared `none` wildcard alias.
+3. Shared exact alias.
+4. Shared wildcard alias, longest prefix first.
 
 Ties use the key's configured position, then provider ID and key ID. Disabled
 providers and keys are excluded. Fallback expansion stops at 8 candidates;
@@ -87,8 +96,9 @@ alias and omits the upstream model and the fallbacks; a request naming the id
 routes to the shared mapping, and the id, not the alias, is echoed back in
 `model` and in stats. Personal mappings keep their alias: their owner supplies
 the credential, so nothing there is the operator's to hide. Alias uniqueness
-stays per provider, and the provider ID is part of the derivation, so the same
-alias on two providers yields two different ids.
+stays per key, so two of one account's keys may carry the same alias; the
+provider ID is part of the derivation, so the same alias on two providers
+yields two different ids.
 
 The id is stable across restarts and instances because it is derived, never
 stored. Consequences:
@@ -116,11 +126,10 @@ lists what superuser, admin and user reach.
 | Own sessions, password, gateway tokens | yes | yes | yes |
 | See own user record; reset own password | yes | yes | yes |
 | List provider metadata | yes | yes | yes |
-| List provider keys | all | all | own only |
-| Create/update/delete own personal keys | yes | yes | yes |
-| Create keys for another user | yes | no | no |
-| Create shared `none` keys | yes | no | no |
-| Write `key_ref` keys | yes | own keys | no |
+| List provider keys | own + shared | own + shared | own only |
+| Create/update/delete own keys | yes | yes | yes |
+| Create shared keys | yes | no | no |
+| Write `key_ref` keys | own keys | own keys | no |
 | Create/update/delete providers | yes | yes | no |
 | Models and stats | yes | yes | yes |
 | Own automode/cycle settings | yes | yes | yes |
@@ -135,10 +144,10 @@ Notes:
 - Every signed-in role polls stats after any mandatory password change. User
   accounts see only their own request events on Dashboard and Usage log,
   including historical frames; global model and traffic aggregates stay hidden.
-- An admin can read every provider key's metadata but cannot read a secret. On a
-  key owned by someone else, or a shared key, an admin may only disable it; the
-  name, scheme, credential and deletion stay with the owner or the key's user.
-- Shared keys are created and fully managed by a superuser. No user owns them.
+- An admin can read the metadata of its own keys and of shared keys, but cannot
+  read a secret. Key rows are strictly owner-scoped: no account, root included,
+  may read, change, disable, test, reveal or delete another owner's key. Shared
+  keys are created and fully managed by a superuser. No user owns them.
 - A user may not hold an admin token. Admin tokens require a `read` or `write`
   scope and an expiry; gateway tokens have no scope and may be non-expiring.
 - `must_change_password` blocks every admin API route except login, logout,
@@ -423,5 +432,4 @@ around them as if they exist:
 - Per-token rate limits.
 - A master-key rotation or re-encrypt command (phase 2).
 - Reading a stored provider secret back through any API.
-- Shared keys that carry a credential; shared keys are `none` only.
 - Per-user provider definitions; providers are global.

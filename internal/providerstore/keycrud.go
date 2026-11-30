@@ -26,7 +26,7 @@ var (
 	ErrKeyNotFound = errors.New("providerstore: provider key not found")
 	// ErrProviderNotFound means the provider id names no configured provider.
 	ErrProviderNotFound = errors.New("providerstore: provider not found")
-	// ErrDuplicateKeyAlias means a model alias is already used in its owner scope.
+	// ErrDuplicateKeyAlias means a model alias is already used on the key.
 	ErrDuplicateKeyAlias = errors.New("providerstore: provider key model alias already exists")
 )
 
@@ -59,7 +59,7 @@ func keyModelConstraintError(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		switch pgErr.ConstraintName {
-		case "key_models_owned_alias_uq", "key_models_shared_alias_uq", "key_models_pkey":
+		case "key_models_shared_alias_uq", "key_models_pkey":
 			return fmt.Errorf("%w: %s", ErrDuplicateKeyAlias, pgErr.Detail)
 		}
 	}

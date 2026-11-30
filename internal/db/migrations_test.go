@@ -474,7 +474,7 @@ func TestMigrationsApply(t *testing.T) {
 			"jsonb_typeof(timeouts) = 'object'",
 		},
 		"provider_keys": {
-			"auth_scheme = ANY", "owner_id IS NOT NULL", "secret_enc IS NULL", "octet_length(secret_nonce) = 12",
+			"auth_scheme = ANY", "secret_enc IS NULL", "octet_length(secret_nonce) = 12",
 			"secret_kver > 0", "length(secret_last4) <= 8", "key_env ~ '^GNVIPI_KEY_", "key_ref !~ '[[:cntrl:]]'",
 			"auth_header_name ~ '^[!#$%&", "num_nonnulls(secret_enc, key_env, key_ref) <= 1",
 			"num_nonnulls(secret_enc, key_env, key_ref) >= 1", "UNIQUE (id, provider_id, scope_owner)",
@@ -504,7 +504,6 @@ func TestMigrationsApply(t *testing.T) {
 	}
 
 	partial := map[string]string{
-		"key_models_owned_alias_uq":  "owner_id IS NOT NULL",
 		"key_models_shared_alias_uq": "owner_id IS NULL",
 	}
 	for name, want := range partial {
@@ -595,7 +594,8 @@ func TestProviderKeyCredentialChecks(t *testing.T) {
 			{name: "disabled bearer without credential", owner: owner, scheme: "bearer", enabled: false},
 			{name: "none with secret", owner: owner, scheme: "none", enabled: true, enc: secret, nonce: nonce, kver: 1, last4: "last", wantConstraint: "provider_keys_none_clears_credentials"},
 			{name: "shared none key", owner: nil, scheme: "none", enabled: true},
-			{name: "shared bearer key", owner: nil, scheme: "bearer", enabled: true, enc: secret, nonce: nonce, kver: 1, last4: "last", wantConstraint: "provider_keys_owner_none"},
+			{name: "shared bearer key", owner: nil, scheme: "bearer", enabled: true, enc: secret, nonce: nonce, kver: 1, last4: "last"},
+			{name: "shared bearer without credential", owner: nil, scheme: "bearer", enabled: true, wantConstraint: "provider_keys_credential_required"},
 			{name: "header without header name", owner: owner, scheme: "header", enabled: true, enc: secret, nonce: nonce, kver: 1, last4: "last", wantConstraint: "provider_keys_header_name_required"},
 			{name: "header with header name", owner: owner, scheme: "header", enabled: true, header: "x-api-key", enc: secret, nonce: nonce, kver: 1, last4: "last"},
 			{name: "bad nonce length", owner: owner, scheme: "bearer", enabled: true, enc: secret, nonce: make([]byte, 11), kver: 1, last4: "last", wantConstraint: "provider_keys_nonce_length"},
@@ -689,9 +689,15 @@ func TestRoleAndPartialUniqueConstraints(t *testing.T) {
 			`INSERT INTO key_models (key_id, alias, upstream_model) VALUES ($1::uuid, 'same-alias', 'upstream')`, third); err != nil {
 			t.Fatalf("same alias for another owner: %v", err)
 		}
+		// Aliases are unique per key, so a second key of the same owner may
+		// carry the same alias; a duplicate on one key still conflicts.
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO key_models (key_id, alias, upstream_model) VALUES ($1::uuid, 'same-alias', 'upstream')`, second); err != nil {
+			t.Fatalf("same alias on a second key of the same owner: %v", err)
+		}
 		_, err := tx.Exec(ctx,
 			`INSERT INTO key_models (key_id, alias, upstream_model) VALUES ($1::uuid, 'same-alias', 'upstream')`, second)
-		assertUniqueViolation(t, err, "key_models_owned_alias_uq")
+		assertUniqueViolation(t, err, "key_models_pkey")
 	})
 
 	withRollback(t, ctx, conn, func(tx pgx.Tx) {
