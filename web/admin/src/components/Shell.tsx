@@ -77,11 +77,11 @@ export function Shell({
   const { navigate } = useGateway();
   const displayName = user.display_name.trim() || user.username;
 
-  const link = (item: { page: Page; label: string }, primary: boolean) => (
+  const link = (item: { page: Page; label: string }) => (
     <a
       key={item.page}
       href={pathForPage(item.page)}
-      class={`${primary ? "rounded-lg px-2.5 py-1.5 text-[13px]" : "rounded-md px-2 py-1 text-[11px]"} whitespace-nowrap no-underline ${
+      class={`rounded-md px-2.5 py-1.5 text-[13px] whitespace-nowrap no-underline ${
         page === item.page ? "bg-accent-soft font-semibold text-accent" : "font-medium text-dim hover:text-fg"
       }`}
       onClick={(e) => {
@@ -96,7 +96,7 @@ export function Shell({
   return (
     <div class="min-h-screen">
       <header class="sticky top-0 z-30 border-b border-line bg-panel">
-        <div class="flex h-12 items-center gap-2 px-3 md:px-4">
+        <div class="flex h-14 items-center gap-2 px-3 md:px-5">
           <a
             class="flex shrink-0 items-center gap-2 no-underline"
             href="/"
@@ -109,17 +109,17 @@ export function Shell({
             <b class="hidden text-sm tracking-[-0.02em] sm:block">gnvipi</b>
           </a>
           <nav class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1">
-            {TOP_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, true))}
+            {TOP_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item))}
           </nav>
           <details class="relative md:hidden">
             <summary class="btn btn-sm list-none" aria-label="Menu">Menu</summary>
             <div class="absolute right-0 top-9 z-40 w-[14rem] rounded-lg border border-line bg-panel p-2 shadow-lg">
               <div class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Console</div>
-              {CONSOLE_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, false))}
+              {CONSOLE_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item))}
               {ADMIN_NAV.some((item) => pageAllowed(item.page, user.role)) && (
                 <div class="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Admin</div>
               )}
-              {ADMIN_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, false))}
+              {ADMIN_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item))}
             </div>
           </details>
           <div class="flex shrink-0 items-center gap-2">
@@ -131,13 +131,13 @@ export function Shell({
         </div>
       </header>
       <div class="flex">
-        <aside class="sticky top-12 hidden h-[calc(100vh-3rem)] w-[12rem] shrink-0 flex-col gap-1 overflow-y-auto border-r border-line bg-panel px-2 py-3 md:flex">
+        <aside class="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-[14rem] shrink-0 flex-col gap-1 overflow-y-auto border-r border-line bg-panel px-2 py-3 md:flex">
           <div class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Console</div>
-          {CONSOLE_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, false))}
+          {CONSOLE_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item))}
           {ADMIN_NAV.some((item) => pageAllowed(item.page, user.role)) && (
             <div class="px-2 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Admin</div>
           )}
-          {ADMIN_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, false))}
+          {ADMIN_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item))}
         </aside>
         <div class="min-w-0 flex-1">
           <main class="mx-auto w-full max-w-[1240px] px-4 pt-4 pb-[60px] md:px-[26px] md:pt-[22px]">{children}</main>
