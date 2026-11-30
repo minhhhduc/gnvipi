@@ -107,12 +107,12 @@ export function PageHeader({
 }) {
   const { theme, toggle } = useContext(ThemeContext);
   return (
-    <div class="mb-4 flex items-start gap-4">
-      <div>
-        <h1 class="text-[23px] font-bold tracking-[-0.03em]">{title}</h1>
+    <div class="mb-4 flex flex-wrap items-start gap-x-4 gap-y-2">
+      <div class="min-w-0 flex-1">
+        <h1 class="truncate text-[23px] font-bold tracking-[-0.03em]">{title}</h1>
         <div class="mt-0.5 text-[13px] text-dim">{sub}</div>
       </div>
-      <div class="ml-auto flex flex-wrap items-center justify-end gap-2.5">
+      <div class="flex flex-wrap items-center gap-2.5 md:ml-auto md:justify-end">
         {children}
         <span class="flex items-center gap-1.5 text-xs text-dim">
           {theme === "dark" ? "Dark" : "Light"}
@@ -137,10 +137,10 @@ export function Card({ children, class: cls = "" }: { children: ComponentChildre
 
 export function CardHead({ title, sub, children }: { title: string; sub?: string; children?: ComponentChildren }) {
   return (
-    <div class="flex items-center gap-2.5 border-b border-line px-[15px] py-[13px]">
+    <div class="flex flex-wrap items-center gap-2.5 border-b border-line px-[15px] py-[13px]">
       <h2 class="text-sm font-semibold tracking-[-0.01em]">{title}</h2>
       {sub && <span class="text-xs text-dim">{sub}</span>}
-      {children && <div class="ml-auto flex items-center gap-2">{children}</div>}
+      {children && <div class="flex flex-wrap items-center gap-2 sm:ml-auto">{children}</div>}
     </div>
   );
 }
