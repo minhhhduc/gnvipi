@@ -44,6 +44,8 @@ describe("Shell role navigation", () => {
     expect(text).toContain("Dashboard");
     expect(text).toContain("Usage log");
     expect(text).toContain("Models");
+    expect(text).toContain("API");
+    expect(text).toContain("Docs");
     expect(text).toContain("Config");
     expect(text).toContain("Chrome");
   });
@@ -52,6 +54,7 @@ describe("Shell role navigation", () => {
     const text = renderShell("user");
     expect(text).toContain("Dashboard");
     expect(text).toContain("Models");
+    expect(text).toContain("Docs");
     expect(text).toContain("Usage log");
     expect(text).not.toContain("Config");
     expect(text).not.toContain("Chrome");
@@ -74,7 +77,7 @@ describe("Shell role navigation", () => {
 
 it("keeps the logs together at the end of the nav", () => {
   const nav = renderShell("superuser");
-  const order = ["Dashboard", "Playground", "Models", "Config", "Chrome", "API Keys", "Users", "Usage log", "Audit"];
+  const order = ["Dashboard", "Playground", "Models", "API", "Docs", "Config", "Chrome", "API Keys", "Users", "Usage log", "Audit"];
   const positions = order.map((label) => nav.indexOf(label));
   expect(positions.every((position) => position >= 0)).toBe(true);
   expect([...positions].sort((a, b) => a - b)).toEqual(positions);

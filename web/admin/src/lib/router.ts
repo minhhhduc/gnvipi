@@ -16,6 +16,8 @@ const PAGE_ROLES: Record<Page, readonly AdminRole[]> = {
   playground: ["root", "superuser", "admin", "user"],
   // The API guide is reference material; every role holds its own key.
   api: ["root", "superuser", "admin", "user"],
+  // Reference material; open to everyone signed in.
+  docs: ["root", "superuser", "admin", "user"],
   // Every role reaches Models, because that is where users manage their own
   // provider models and the key each model uses.
   models: ["root", "superuser", "admin", "user"],
@@ -35,6 +37,7 @@ const PAGE_PATHS: Record<Page, string> = {
   playground: "/playground",
   api: "/api",
   models: "/models",
+  docs: "/docs",
   config: "/config",
   chromes: "/chromes",
   tokens: "/tokens",

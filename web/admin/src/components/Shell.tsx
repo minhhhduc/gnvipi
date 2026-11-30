@@ -1,17 +1,23 @@
+import { useContext } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { AdminUser } from "../lib/auth";
 import { totals, useGateway, type Page } from "../lib/context";
 import { pageAllowed, pathForPage } from "../lib/router";
+import { ThemeContext } from "./ui";
 
-const NAV: { page: Page; label: string }[] = [
+const PRIMARY_NAV: { page: Page; label: string }[] = [
   { page: "stats", label: "Dashboard" },
   { page: "playground", label: "Playground" },
   { page: "models", label: "Models" },
+  { page: "api", label: "API" },
+  { page: "docs", label: "Docs" },
+];
+
+const SECONDARY_NAV: { page: Page; label: string }[] = [
   { page: "config", label: "Config" },
   { page: "chromes", label: "Chrome" },
   { page: "tokens", label: "API Keys" },
   { page: "users", label: "Users" },
-  // Logs sit together at the end of the rail.
   { page: "usage", label: "Usage log" },
   { page: "audit", label: "Audit" },
 ];
@@ -39,6 +45,21 @@ export function HealthPill() {
   return <span class={cls}>{text}</span>;
 }
 
+/** Reads the theme context inside a component so Shell stays renderable bare. */
+function ThemeSwitch() {
+  const { theme, toggle } = useContext(ThemeContext);
+  return (
+    <button
+      type="button"
+      class="switch"
+      role="switch"
+      aria-checked={theme === "dark"}
+      aria-label="Toggle dark theme"
+      onClick={toggle}
+    />
+  );
+}
+
 export function Shell({
   page,
   user,
@@ -52,46 +73,53 @@ export function Shell({
 }) {
   const { navigate } = useGateway();
   const displayName = user.display_name.trim() || user.username;
+
+  const link = (item: { page: Page; label: string }, primary: boolean) => (
+    <a
+      key={item.page}
+      href={pathForPage(item.page)}
+      class={`${primary ? "rounded-lg px-2.5 py-1.5 text-[13px]" : "rounded-md px-2 py-1 text-[11px]"} whitespace-nowrap no-underline ${
+        page === item.page ? "bg-accent-soft font-semibold text-accent" : "font-medium text-dim hover:text-fg"
+      }`}
+      onClick={(e) => {
+        e.preventDefault();
+        navigate(item.page);
+      }}
+    >
+      {item.label}
+    </a>
+  );
+
   return (
-    <div class="flex min-h-screen flex-col md:flex-row">
-      <aside class="sticky top-0 z-20 flex w-full flex-none flex-col gap-1 border-b border-line bg-panel px-[14px] py-[10px] md:h-screen md:w-[220px] md:self-start md:overflow-y-auto md:border-b-0 md:border-r md:py-[18px]">
-        <div class="mb-2 flex items-center gap-2 px-1.5 md:mb-4 md:pt-0.5">
-          <span class="grid size-[30px] place-items-center rounded-[9px] bg-accent text-xs font-extrabold text-white">
-            GN
-          </span>
-          <b class="text-[15px] tracking-[-0.02em]">gnvipi</b>
-        </div>
-        <nav class="flex flex-row gap-1 overflow-x-auto pb-1 md:flex-col md:gap-[3px] md:overflow-visible md:pb-0">
-          {NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => (
-            <a
-              key={item.page}
-              href={pathForPage(item.page)}
-              class={`rounded-lg px-2.5 py-2 text-[13px] no-underline ${
-                page === item.page
-                  ? "bg-accent-soft font-semibold text-accent"
-                  : "font-medium text-dim hover:text-fg"
-              }`}
-              onClick={(e) => {
-                e.preventDefault();
-                navigate(item.page);
-              }}
-            >
-              {item.label}
-            </a>
-          ))}
-        </nav>
-        <div class="mt-2 border-t border-line px-1.5 pt-2 md:mt-auto md:pt-3">
-          <div class="mb-2 min-w-0">
-            <div class="truncate text-xs font-semibold" title={displayName}>{displayName}</div>
-            <div class="mt-0.5 flex items-center gap-1.5 text-[11px] text-dim">
-              {user.display_name && <span class="truncate" title={user.username}>@{user.username}</span>}
-              <span class="chip capitalize">{user.role}</span>
-            </div>
+    <div class="flex min-h-screen flex-col">
+      <header class="sticky top-0 z-30 border-b border-line bg-panel">
+        <div class="flex h-12 items-center gap-2 px-3 md:px-4">
+          <a
+            class="flex shrink-0 items-center gap-2 no-underline"
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("stats");
+            }}
+          >
+            <span class="grid size-[26px] place-items-center rounded-lg bg-accent text-[11px] font-extrabold text-white">GN</span>
+            <b class="hidden text-sm tracking-[-0.02em] sm:block">gnvipi</b>
+          </a>
+          <nav class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1">
+            {PRIMARY_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, true))}
+          </nav>
+          <div class="flex shrink-0 items-center gap-2">
+            <span class="hidden max-w-[12em] truncate text-xs text-dim md:block" title={displayName}>{displayName}</span>
+            <span class="chip capitalize">{user.role}</span>
+            <ThemeSwitch />
+            {onLogout && <button type="button" class="btn btn-sm" onClick={onLogout}>Sign out</button>}
           </div>
-          {onLogout && <button type="button" class="btn w-full" onClick={onLogout}>Sign out</button>}
         </div>
-      </aside>
-      <main class="min-w-0 max-w-[1240px] flex-1 px-4 pt-4 pb-[60px] md:px-[26px] md:pt-[22px]">{children}</main>
+        <nav class="flex items-center gap-1 overflow-x-auto border-t border-line px-3 py-1 md:px-4">
+          {SECONDARY_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, false))}
+        </nav>
+      </header>
+      <main class="mx-auto w-full max-w-[1240px] flex-1 px-4 pt-4 pb-[60px] md:px-[26px] md:pt-[22px]">{children}</main>
     </div>
   );
 }

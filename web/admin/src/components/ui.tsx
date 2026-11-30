@@ -72,6 +72,41 @@ export function IconWarn() {
   );
 }
 
+
+export function IconPencil() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+      <path d="M3 11.5V13h1.5L12 5.5 10.5 4 3 11.5z" stroke-linejoin="round" />
+      <path d="M9.5 5L11 6.5" stroke-linecap="round" />
+    </svg>
+  );
+}
+
+export function IconPlay() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+      <path d="M5 3.5v9l7-4.5z" />
+    </svg>
+  );
+}
+
+export function IconTrash() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+      <path d="M3 4.5h10M6.5 4.5V3h3v1.5M5 4.5l.6 8h4.8l.6-8" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+  );
+}
+
+export function IconEye() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+      <path d="M1.5 8S4 4 8 4s6.5 4 6.5 4-2.5 4-6.5 4-6.5-4-6.5-4z" stroke-linejoin="round" />
+      <circle cx="8" cy="8" r="1.6" />
+    </svg>
+  );
+}
+
 export function Switch({
   checked,
   onChange,
