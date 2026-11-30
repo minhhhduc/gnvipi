@@ -8,6 +8,8 @@ import {
   copyBaseUrl,
   keyCreatePayload,
   keyCredentialLabel,
+  keyOwnerLabel,
+  canToggleKey,
   keyReach,
   keyUpdatePayload,
   createModelPayload,
@@ -504,6 +506,27 @@ function ProviderKeys({
     }
   };
 
+  const setKeyEnabled = async (key: ProviderKey, enabled: boolean) => {
+    if (!canToggleKey(keyReach(user, key))) return;
+    try {
+      await api(keyPath(key), { method: "PUT", body: { enabled } });
+      toast(`${enabled ? "Enabled" : "Disabled"} ${key.name}`);
+      await load();
+    } catch (err) {
+      toast(`Update failed: ${message(err)}`, "bad");
+    }
+  };
+
+  const setKeyShared = async (key: ProviderKey, shared: boolean) => {
+    try {
+      await api(`${keyPath(key)}/owner`, { method: "PUT", body: { shared } });
+      toast(`${shared ? "Shared" : "Unshared"} ${key.name}`);
+      await load();
+    } catch (err) {
+      toast(`Share failed: ${message(err)}`, "bad");
+    }
+  };
+
   const runTest = async (key: ProviderKey) => {
     try {
       const result = await api<TestResult>(`${keyPath(key)}/test`, { method: "POST", body: {} });
@@ -594,8 +617,27 @@ function ProviderKeys({
                         <span class="text-[11px] text-dim">
                           {key ? keyCredentialLabel(key) : "No key"}
                           {key && !key.enabled ? " · disabled" : ""}
+                          {key ? ` · ${keyOwnerLabel(user, key)}` : ""}
                         </span>
                         {key && tests[key.id] && <ProviderTestResultBadge result={tests[key.id]} />}
+                        {key && (
+                          <Switch
+                            checked={key.enabled}
+                            disabled={reach !== "full"}
+                            onChange={(v) => void setKeyEnabled(key, v)}
+                            label={`Enable ${key.name}`}
+                          />
+                        )}
+                        {key && isSuperuserLevelRole(user.role) && (
+                          <label class="flex items-center gap-1 text-[11px] text-dim">
+                            <Switch
+                              checked={key.owner_id === null}
+                              onChange={(v) => void setKeyShared(key, v)}
+                              label={`Share ${key.name}`}
+                            />
+                            shared
+                          </label>
+                        )}
                         <span class="ml-auto flex flex-wrap gap-1.5">
                           {key && reach === "full" && (
                             <button class="btn btn-sm" onClick={() => setKeyDialog(key)}>Edit key</button>

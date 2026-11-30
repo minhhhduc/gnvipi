@@ -677,6 +677,61 @@ func TestDBAdminProviderModels_MultiKeyModel(t *testing.T) {
 	}
 }
 
+// TestDBAdminKeys_ShareToggle pins the key-row share control: a superuser
+// moves a key between the shared and owned scopes without losing its
+// credential, and a non-superuser cannot share.
+func TestDBAdminKeys_ShareToggle(t *testing.T) {
+	h := newDBAdminHarness(t)
+	insertTestProvider(t, h, keyTestProviderURL)
+	const modelsPath = "/admin/api/providers/" + keyTestProviderID + "/models"
+
+	res := makeRequest(t, h.engine, http.MethodPost, modelsPath, gin.H{
+		"alias": "m", "upstream_model": "up", "secret": keyTestSecret,
+	}, bearer(h.token))
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create model = %d (body %s)", res.Code, res.Body.String())
+	}
+	model := decodeBody(t, res)["model"].(map[string]any)
+	keyID, _ := model["key_id"].(string)
+
+	res = makeRequest(t, h.engine, http.MethodPut, keysPath(keyID)+"/owner", gin.H{"shared": true}, bearer(h.token))
+	if res.Code != http.StatusOK {
+		t.Fatalf("share key = %d (body %s)", res.Code, res.Body.String())
+	}
+	shared := decodeBody(t, res)
+	if shared["owner_id"] != nil || shared["has_secret"] != true || shared["secret_last4"] != "1234" {
+		t.Fatalf("shared key = %v, want an ownerless key keeping the credential", shared)
+	}
+	sharedID, _ := shared["id"].(string)
+
+	res = makeRequest(t, h.engine, http.MethodGet, modelsPath, nil, bearer(h.token))
+	rows, _ := decodeBody(t, res)["models"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["key_owner_id"] != nil {
+		t.Fatalf("models after share = %v, want the shared scope", rows)
+	}
+
+	res = makeRequest(t, h.engine, http.MethodPut, keysPath(sharedID)+"/owner", gin.H{"shared": false}, bearer(h.token))
+	if res.Code != http.StatusOK {
+		t.Fatalf("unshare key = %d (body %s)", res.Code, res.Body.String())
+	}
+	if owner := decodeBody(t, res)["owner_id"]; owner != h.superuser.ID {
+		t.Fatalf("unshared owner = %v, want %s", owner, h.superuser.ID)
+	}
+
+	user := prepareKeyActor(t, h, "share-user", auth.RoleUser)
+	userModel := makeRequest(t, h.engine, http.MethodPost, modelsPath, gin.H{
+		"alias": "u", "upstream_model": "up", "secret": keyTestSecret,
+	}, user.headers)
+	if userModel.Code != http.StatusCreated {
+		t.Fatalf("user create model = %d (body %s)", userModel.Code, userModel.Body.String())
+	}
+	userKeyID := decodeBody(t, userModel)["model"].(map[string]any)["key_id"].(string)
+	res = makeRequest(t, h.engine, http.MethodPut, keysPath(userKeyID)+"/owner", gin.H{"shared": true}, user.headers)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("user share key = %d, want 403 (body %s)", res.Code, res.Body.String())
+	}
+}
+
 func TestDBAdminKeys_BasicAuthSecret(t *testing.T) {
 	h := newDBAdminHarness(t)
 	insertTestProvider(t, h, keyTestProviderURL)

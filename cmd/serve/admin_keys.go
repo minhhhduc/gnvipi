@@ -31,6 +31,7 @@ func registerAdminKeyRoutes(engine *gin.Engine, state *authState) {
 	engine.PUT("/admin/api/providers/:id/keys/:keyID", handleAdminKeyUpdate(state))
 	engine.DELETE("/admin/api/providers/:id/keys/:keyID", handleAdminKeyDelete(state))
 	engine.POST("/admin/api/providers/:id/keys/:keyID/test", handleAdminKeyTest(state))
+	engine.PUT("/admin/api/providers/:id/keys/:keyID/owner", handleAdminKeyShare(state))
 	engine.POST("/admin/api/providers/:id/keys/:keyID/reveal/request", handleAdminKeyRevealRequest(state))
 	engine.POST("/admin/api/providers/:id/keys/:keyID/reveal", handleAdminKeyReveal(state))
 	engine.GET("/admin/api/providers/:id/keys/:keyID/models", handleAdminKeyModelList(state))
@@ -965,10 +966,9 @@ type providerModelRequest struct {
 	KeyOwnerID       *string  `json:"key_owner_id"`
 }
 
-// modelKeyName picks a key label for a new model inside the owner scope,
-// suffixing a collision so two models may share an alias on different keys.
-func modelKeyName(ctx context.Context, q providerstore.Querier, providerID, ownerID, alias string) (string, bool) {
-	base := alias
+// uniqueKeyName picks a key label inside the owner scope, suffixing a
+// collision so two models may share an alias on different keys.
+func uniqueKeyName(ctx context.Context, q providerstore.Querier, providerID, ownerID, base string) (string, bool) {
 	if len(base) > keyNameMaxLength {
 		base = base[:keyNameMaxLength]
 	}
@@ -991,6 +991,10 @@ func modelKeyName(ctx context.Context, q providerstore.Querier, providerID, owne
 		}
 	}
 	return "", false
+}
+
+func modelKeyName(ctx context.Context, q providerstore.Querier, providerID, ownerID, alias string) (string, bool) {
+	return uniqueKeyName(ctx, q, providerID, ownerID, alias)
 }
 
 // handleAdminProviderModelCreate creates one model and the key that serves it,
@@ -1370,5 +1374,74 @@ func handleAdminProviderModelDelete(state *authState) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"ok": true})
+	}
+}
+
+// handleAdminKeyShare moves a key between the caller's scope and the shared
+// scope. Ownership is part of the secret AAD and the schema forbids scope
+// drift, so the key is recreated under the new owner and the original removed.
+func handleAdminKeyShare(state *authState) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		identity := adminIdentityOf(c)
+		ctx := c.Request.Context()
+		var body struct {
+			Shared bool `json:"shared"`
+		}
+		if !decodeKeyRequest(c, &body) {
+			return
+		}
+		if !identity.Role.AtLeast(auth.RoleSuperuser) {
+			adminAPIError(c, http.StatusForbidden, "forbidden", "only a superuser may share or unshare a key")
+			return
+		}
+		tx, err := state.pool.Begin(ctx)
+		if err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "begin key transaction failed")
+			return
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }() //nolint:errcheck // best-effort rollback after an aborted write
+		record, _, ok := loadKey(c, tx, identity, true)
+		if !ok {
+			return
+		}
+		if (record.OwnerID == "") == body.Shared {
+			c.JSON(http.StatusOK, keyJSON(&record))
+			return
+		}
+		ownerID := identity.UserID
+		if body.Shared {
+			ownerID = ""
+		}
+		name, ok := uniqueKeyName(ctx, tx, record.ProviderID, ownerID, record.Name)
+		if !ok {
+			adminFieldError(c, http.StatusConflict, "name", "no free key name in the target owner scope")
+			return
+		}
+		next, err := providerstore.CopyKeyToOwner(ctx, tx, record.KeyRow, ownerID, name, state.keyring)
+		if err != nil {
+			switch {
+			case errors.Is(err, providerstore.ErrInvalidCredentialSource),
+				errors.Is(err, providerstore.ErrClearSecretNotAllowed):
+				adminFieldError(c, http.StatusUnprocessableEntity, "credential", strings.TrimPrefix(err.Error(), "providerstore: "))
+			case errors.Is(err, providerstore.ErrMissingMasterKey):
+				adminAPIError(c, http.StatusInternalServerError, "master_key_missing", "provider key encryption is not configured")
+			default:
+				adminKeyStoreError(c, err)
+			}
+			return
+		}
+		action := "key.share"
+		if !body.Shared {
+			action = "key.unshare"
+		}
+		if err := writeKeyAudit(ctx, tx, identity, action, next.ID, next.OwnerID, next.ID, next.ProviderID, c.ClientIP(), keyAuditDetails(&next)); err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "write key audit failed")
+			return
+		}
+		if err := tx.Commit(ctx); err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "commit key transaction failed")
+			return
+		}
+		c.JSON(http.StatusOK, keyJSON(&next))
 	}
 }
