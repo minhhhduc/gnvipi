@@ -5,21 +5,24 @@ import { totals, useGateway, type Page } from "../lib/context";
 import { pageAllowed, pathForPage } from "../lib/router";
 import { ThemeContext } from "./ui";
 
-const PRIMARY_NAV: { page: Page; label: string }[] = [
+const CONSOLE_NAV: { page: Page; label: string }[] = [
   { page: "stats", label: "Dashboard" },
   { page: "playground", label: "Playground" },
   { page: "models", label: "Models" },
   { page: "api", label: "API" },
-  { page: "docs", label: "Docs" },
+  { page: "usage", label: "Usage log" },
 ];
 
-const SECONDARY_NAV: { page: Page; label: string }[] = [
+const ADMIN_NAV: { page: Page; label: string }[] = [
   { page: "config", label: "Config" },
   { page: "chromes", label: "Chrome" },
   { page: "tokens", label: "API Keys" },
   { page: "users", label: "Users" },
-  { page: "usage", label: "Usage log" },
   { page: "audit", label: "Audit" },
+];
+
+const TOP_NAV: { page: Page; label: string }[] = [
+  { page: "docs", label: "Docs" },
 ];
 
 export function HealthPill() {
@@ -91,7 +94,7 @@ export function Shell({
   );
 
   return (
-    <div class="flex min-h-screen flex-col">
+    <div class="min-h-screen">
       <header class="sticky top-0 z-30 border-b border-line bg-panel">
         <div class="flex h-12 items-center gap-2 px-3 md:px-4">
           <a
@@ -106,7 +109,7 @@ export function Shell({
             <b class="hidden text-sm tracking-[-0.02em] sm:block">gnvipi</b>
           </a>
           <nav class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1">
-            {PRIMARY_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, true))}
+            {TOP_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, true))}
           </nav>
           <div class="flex shrink-0 items-center gap-2">
             <span class="hidden max-w-[12em] truncate text-xs text-dim md:block" title={displayName}>{displayName}</span>
@@ -115,11 +118,23 @@ export function Shell({
             {onLogout && <button type="button" class="btn btn-sm" onClick={onLogout}>Sign out</button>}
           </div>
         </div>
-        <nav class="flex items-center gap-1 overflow-x-auto border-t border-line px-3 py-1 md:px-4">
-          {SECONDARY_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, false))}
-        </nav>
       </header>
-      <main class="mx-auto w-full max-w-[1240px] flex-1 px-4 pt-4 pb-[60px] md:px-[26px] md:pt-[22px]">{children}</main>
+      <div class="flex">
+        <aside class="sticky top-12 hidden h-[calc(100vh-3rem)] w-[12rem] shrink-0 flex-col gap-1 overflow-y-auto border-r border-line bg-panel px-2 py-3 md:flex">
+          <div class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Console</div>
+          {CONSOLE_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, false))}
+          {ADMIN_NAV.some((item) => pageAllowed(item.page, user.role)) && (
+            <div class="px-2 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Admin</div>
+          )}
+          {ADMIN_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, false))}
+        </aside>
+        <div class="min-w-0 flex-1">
+          <nav class="flex items-center gap-1 overflow-x-auto border-b border-line bg-panel px-3 py-1 md:hidden">
+            {[...CONSOLE_NAV, ...ADMIN_NAV].filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, false))}
+          </nav>
+          <main class="mx-auto w-full max-w-[1240px] px-4 pt-4 pb-[60px] md:px-[26px] md:pt-[22px]">{children}</main>
+        </div>
+      </div>
     </div>
   );
 }

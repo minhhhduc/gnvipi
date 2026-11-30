@@ -29,6 +29,10 @@ import {
   Dialog,
   Empty,
   IconDots,
+  IconEye,
+  IconPencil,
+  IconPlay,
+  IconTrash,
   PageHeader,
   Switch,
   useUi,
@@ -615,7 +619,7 @@ function ProviderKeys({
 
   return (
     <>
-      <PageHeader title={provider.name} sub={`Provider → model → key · ${provider.id}`}>
+      <PageHeader title={provider.name} sub={provider.id}>
         <HealthPill />
         <button class="btn" onClick={onBack}>All providers</button>
       </PageHeader>
@@ -632,7 +636,7 @@ function ProviderKeys({
         <div class="border-b border-line px-[15px] py-2">
           <input
             class="input h-8 w-full sm:max-w-[20em]"
-            placeholder="Filter models or keys"
+            placeholder="Filter"
             aria-label="Filter models or keys"
             value={modelFilter}
             onInput={(e) => setModelFilter((e.currentTarget as HTMLInputElement).value)}
@@ -643,7 +647,7 @@ function ProviderKeys({
         ) : visibleGroups.length === 0 ? (
           <Empty
             title={groups.length === 0 ? "No models" : "No matches"}
-            body={groups.length === 0 ? "Add a model; its first key is created with it." : "Clear the filter to see every model."}
+            body={groups.length === 0 ? "Add a model to start." : "Clear the filter."}
           />
         ) : (
           <div class="divide-y divide-line">
@@ -662,16 +666,13 @@ function ProviderKeys({
                         {group.keyOwnerID === null ? " · shared" : ""}
                       </div>
                     </div>
-                    <label class="flex items-center gap-1.5 text-[11px] text-dim">
-                      <Switch checked={group.hidden} onChange={(v) => void setModelHidden(group, v)} label={`Hide ${group.alias}`} />
-                      {group.hidden ? "hidden" : "visible"}
-                    </label>
+                    <Switch checked={group.hidden} onChange={(v) => void setModelHidden(group, v)} label={`Hide ${group.alias}`} />
                     <button class="btn btn-sm" onClick={() => setOpenKeys((prev) => ({ ...prev, [groupKey]: !open }))}>
                       {open ? "Hide keys" : `Keys (${group.rows.length})`}
                     </button>
-                    <button class="btn btn-sm" onClick={() => setModelDialog({ kind: "edit", group })}>Edit model</button>
-                    <button class="btn btn-sm" onClick={() => onCall(group.alias)}>Call</button>
-                    <button class="btn btn-sm btn-danger" onClick={() => setDeleteGroup(group)}>Remove model</button>
+                    <button class="btn btn-sm" title="Edit model" aria-label={`Edit model ${group.alias}`} onClick={() => setModelDialog({ kind: "edit", group })}><IconPencil /></button>
+                    <button class="btn btn-sm" title="Call model" aria-label={`Call ${group.alias}`} onClick={() => onCall(group.alias)}><IconPlay /></button>
+                    <button class="btn btn-sm btn-danger" title="Remove model" aria-label={`Remove model ${group.alias}`} onClick={() => setDeleteGroup(group)}><IconTrash /></button>
                   </div>
                   {open && (
                     <div class="mt-2 rounded-lg border border-line">
@@ -708,26 +709,23 @@ function ProviderKeys({
                                 />
                               )}
                               {key && isSuperuserLevelRole(user.role) && (
-                                <label class="flex items-center gap-1 text-[11px] text-dim">
-                                  <Switch
-                                    checked={key.owner_id === null}
-                                    onChange={(v) => void setKeyShared(key, v)}
-                                    label={`Share ${key.name}`}
-                                  />
-                                  shared
-                                </label>
+                                <Switch
+                                  checked={key.owner_id === null}
+                                  onChange={(v) => void setKeyShared(key, v)}
+                                  label={`Share ${key.name}`}
+                                />
                               )}
                               <span class="ml-auto flex flex-wrap justify-end gap-1.5">
                                 {key && reach === "full" && (
-                                  <button class="btn btn-sm" onClick={() => setKeyDialog(key)}>Edit key</button>
+                                  <button class="btn btn-sm" title="Edit key" aria-label={`Edit key ${key.name}`} onClick={() => setKeyDialog(key)}><IconPencil /></button>
                                 )}
                                 {key && reach === "full" && key.has_secret && (
-                                  <button class="btn btn-sm" onClick={() => void requestReveal(key)}>Show</button>
+                                  <button class="btn btn-sm" title="Show key" aria-label={`Show key ${key.name}`} onClick={() => void requestReveal(key)}><IconEye /></button>
                                 )}
                                 {key && reach === "full" && key.auth_scheme !== "none" && (
-                                  <button class="btn btn-sm" onClick={() => void runTest(key)}>Test</button>
+                                  <button class="btn btn-sm" title="Test key" aria-label={`Test key ${key.name}`} onClick={() => void runTest(key)}><IconPlay /></button>
                                 )}
-                                <button class="btn btn-sm btn-danger" onClick={() => void removeKey(row)}>Remove key</button>
+                                <button class="btn btn-sm btn-danger" title="Remove key" aria-label={`Remove key ${key?.name ?? row.key_name}`} onClick={() => void removeKey(row)}><IconTrash /></button>
                               </span>
                             </div>
                           );
