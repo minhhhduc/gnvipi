@@ -41,7 +41,7 @@ export function AutomodeNote({ protocol }: { protocol: Protocol }) {
         </div>
       )}
       <div>
-        {protocol === "messages" ? "3." : "2."} Built-in models: you can set <span class="mono">{protocol === "messages" ? "$your_model" : "model"}</span> to <span class="mono">automode</span> (routes to your configured Auto model) or <span class="mono">cycle</span> (rotates across enabled models).
+        {protocol === "messages" ? "3." : "2."} Built-in models: set the model above to <span class="mono">automode</span> (routes to your configured Auto model) or <span class="mono">cycle</span> (rotates across enabled models).
       </div>
     </div>
   );
