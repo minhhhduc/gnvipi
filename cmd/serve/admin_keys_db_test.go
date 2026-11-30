@@ -548,6 +548,135 @@ func TestDBAdminProviderModels_ModelCentricCRUD(t *testing.T) {
 	}
 }
 
+// TestDBAdminProviderModels_CreateOwnsKey pins the hierarchy: creating a model
+// creates the key that serves it, and removing the model removes that key.
+func TestDBAdminProviderModels_CreateOwnsKey(t *testing.T) {
+	h := newDBAdminHarness(t)
+	insertTestProvider(t, h, keyTestProviderURL)
+	user := prepareKeyActor(t, h, "model-owner", auth.RoleUser)
+	const modelsPath = "/admin/api/providers/" + keyTestProviderID + "/models"
+
+	res := makeRequest(t, h.engine, http.MethodPost, modelsPath, gin.H{
+		"alias": "m/1", "upstream_model": "up", "secret": keyTestSecret,
+	}, user.headers)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create model = %d (body %s)", res.Code, res.Body.String())
+	}
+	model := decodeBody(t, res)["model"].(map[string]any)
+	keyID, _ := model["key_id"].(string)
+	if keyID == "" || model["key_last4"] != "1234" || model["key_auth_scheme"] != "bearer" {
+		t.Fatalf("created model = %v, want a bearer key ending 1234", model)
+	}
+	if model["alias"] != "m/1" || model["upstream_model"] != "up" {
+		t.Fatalf("created model = %v, want the requested alias/upstream", model)
+	}
+
+	res = makeRequest(t, h.engine, http.MethodGet, keysPath(""), nil, user.headers)
+	keys, _ := decodeBody(t, res)["keys"].([]any)
+	if len(keys) != 1 {
+		t.Fatalf("keys after model create = %v, want the model's own key", keys)
+	}
+	key := keys[0].(map[string]any)
+	if key["id"] != keyID || key["name"] != "m/1" {
+		t.Fatalf("model key = %v, want %s named m/1", key, keyID)
+	}
+
+	res = makeRequest(t, h.engine, http.MethodDelete, modelsPath, gin.H{"key_id": keyID, "alias": "m/1"}, user.headers)
+	if res.Code != http.StatusOK {
+		t.Fatalf("delete model = %d (body %s)", res.Code, res.Body.String())
+	}
+	res = makeRequest(t, h.engine, http.MethodGet, keysPath(""), nil, user.headers)
+	if keys, _ := decodeBody(t, res)["keys"].([]any); len(keys) != 0 {
+		t.Fatalf("keys after model delete = %v, want the model's key removed", keys)
+	}
+
+	// A provider that needs no credential creates an auth-none key.
+	res = makeRequest(t, h.engine, http.MethodPost, modelsPath, gin.H{
+		"alias": "no-auth", "upstream_model": "up",
+	}, user.headers)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create model without credential = %d (body %s)", res.Code, res.Body.String())
+	}
+	if got := decodeBody(t, res)["model"].(map[string]any)["key_auth_scheme"]; got != "none" {
+		t.Fatalf("no-credential model scheme = %v, want none", got)
+	}
+}
+
+// TestDBAdminProviderModels_MultiKeyModel pins the hierarchy: one provider
+// holds many models, and one model holds many keys.
+func TestDBAdminProviderModels_MultiKeyModel(t *testing.T) {
+	h := newDBAdminHarness(t)
+	insertTestProvider(t, h, keyTestProviderURL)
+	user := prepareKeyActor(t, h, "multi-key-model", auth.RoleUser)
+	const modelsPath = "/admin/api/providers/" + keyTestProviderID + "/models"
+
+	create := func(keyName, secret string) map[string]any {
+		t.Helper()
+		res := makeRequest(t, h.engine, http.MethodPost, modelsPath, gin.H{
+			"alias": "m", "upstream_model": "up", "key_name": keyName, "secret": secret,
+		}, user.headers)
+		if res.Code != http.StatusCreated {
+			t.Fatalf("create key %s = %d (body %s)", keyName, res.Code, res.Body.String())
+		}
+		return decodeBody(t, res)["model"].(map[string]any)
+	}
+	first := create("alpha", keyTestSecret)
+	second := create("beta", keyTestSecret+"-two")
+	if first["key_id"] == second["key_id"] {
+		t.Fatalf("two keys of one model share id %v", first["key_id"])
+	}
+
+	rows := func() []any {
+		t.Helper()
+		res := makeRequest(t, h.engine, http.MethodGet, modelsPath, nil, user.headers)
+		items, _ := decodeBody(t, res)["models"].([]any)
+		return items
+	}
+	if got := rows(); len(got) != 2 {
+		t.Fatalf("model rows = %v, want two keys under one model", got)
+	}
+
+	// Editing the model updates every key row.
+	res := makeRequest(t, h.engine, http.MethodPut, modelsPath, gin.H{
+		"alias": "m2", "from_alias": "m", "key_owner_id": user.userID, "upstream_model": "up2",
+	}, user.headers)
+	if res.Code != http.StatusOK || decodeBody(t, res)["updated"] != float64(2) {
+		t.Fatalf("model-level update = %d %s, want two rows updated", res.Code, res.Body.String())
+	}
+	for _, item := range rows() {
+		row := item.(map[string]any)
+		if row["alias"] != "m2" || row["upstream_model"] != "up2" {
+			t.Fatalf("row after model update = %v, want m2/up2", row)
+		}
+	}
+
+	// Removing one key keeps the model and its other key.
+	res = makeRequest(t, h.engine, http.MethodDelete, modelsPath, gin.H{
+		"key_id": second["key_id"], "alias": "m2",
+	}, user.headers)
+	if res.Code != http.StatusOK {
+		t.Fatalf("remove one key = %d (body %s)", res.Code, res.Body.String())
+	}
+	if got := rows(); len(got) != 1 {
+		t.Fatalf("rows after removing one key = %v, want one", got)
+	}
+
+	// Removing the model removes every remaining key.
+	res = makeRequest(t, h.engine, http.MethodDelete, modelsPath, gin.H{
+		"alias": "m2", "key_owner_id": user.userID,
+	}, user.headers)
+	if res.Code != http.StatusOK {
+		t.Fatalf("remove model = %d (body %s)", res.Code, res.Body.String())
+	}
+	if got := rows(); len(got) != 0 {
+		t.Fatalf("rows after removing the model = %v, want none", got)
+	}
+	res = makeRequest(t, h.engine, http.MethodGet, keysPath(""), nil, user.headers)
+	if keys, _ := decodeBody(t, res)["keys"].([]any); len(keys) != 0 {
+		t.Fatalf("keys after removing the model = %v, want none", keys)
+	}
+}
+
 func TestDBAdminKeys_BasicAuthSecret(t *testing.T) {
 	h := newDBAdminHarness(t)
 	insertTestProvider(t, h, keyTestProviderURL)

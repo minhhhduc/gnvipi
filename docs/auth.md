@@ -28,9 +28,10 @@ Operational steps for PostgreSQL itself are in
   unresolvable credential returns 503.
 - The Models page is account-scoped: every account, superuser included, sees
   only its own keys plus shared keys, so one account's aliases and credential
-  never appear in another account's provider view. Each model is one row and
-  names the key that serves it; changing that key moves the row instead of
-  duplicating it.
+  never appear in another account's provider view. The console manages the
+  hierarchy provider → model → key: a provider holds models, and a model holds
+  one or more keys. A model's keys are candidates for the same alias, so a
+  second key adds a fallback credential rather than a second model.
 - Deleting a user cascades their sessions and tokens and deletes their personal
   keys, with an audit entry. Shared keys are unaffected.
 - The last active superuser cannot be deleted, disabled or demoted. A database

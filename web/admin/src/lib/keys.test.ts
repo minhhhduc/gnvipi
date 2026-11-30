@@ -17,8 +17,10 @@ import {
   keyOwnerLabel,
   keyReach,
   keyUpdatePayload,
+  deleteModelPayload,
   managedModelDeletePayload,
-  managedModelPayload,
+  createModelPayload,
+  updateModelPayload,
   parseManagedModels,
   parseKeyList,
 } from "./keys";
@@ -324,27 +326,44 @@ describe("managed model rows", () => {
     ]);
   });
 
-  it("builds a move payload with the source key", () => {
-    expect(
-      managedModelPayload({ keyId: "key-2", fromKeyId: "key-1", fromAlias: "vendor/old", alias: " vendor/model ", upstreamModel: "" }),
-    ).toEqual({
-      key_id: "key-2",
-      from_key_id: "key-1",
-      from_alias: "vendor/old",
+  it("creates a model together with its key", () => {
+    expect(createModelPayload({ alias: " vendor/model ", upstreamModel: "", authKey: " sk-a " })).toMatchObject({
       alias: "vendor/model",
       upstream_model: "vendor/model",
+      auth_scheme: "bearer",
+      secret: "sk-a",
+    });
+    expect(createModelPayload({ alias: "h", upstreamModel: "up", apiKey: " k " })).toMatchObject({
+      auth_scheme: "header",
+      auth_header_name: "x-api-key",
+      secret: "k",
+    });
+    expect(createModelPayload({ alias: "none", upstreamModel: "up" })).toMatchObject({ auth_scheme: "none" });
+    expect(() => createModelPayload({ alias: " ", upstreamModel: "" })).toThrow("Model is required");
+  });
+
+  it("updates every key row of one model", () => {
+    expect(updateModelPayload({ fromAlias: "old", alias: "new", upstreamModel: "up", keyOwnerID: "user-1" })).toEqual({
+      from_alias: "old",
+      key_owner_id: "user-1",
+      alias: "new",
+      upstream_model: "up",
       hidden: false,
       fallbacks: [],
       fallback_statuses: [],
       allow_shadow: false,
       legacy_position: 0,
     });
-    expect(managedModelPayload({ keyId: "key-2", alias: "vendor/*", upstreamModel: "" })).not.toHaveProperty("from_key_id");
-    expect(() => managedModelPayload({ keyId: "key-2", alias: " ", upstreamModel: "" })).toThrow("Model is required");
+    expect(updateModelPayload({ alias: "only", upstreamModel: "", keyOwnerID: null })).toMatchObject({
+      key_owner_id: "",
+    });
+    expect(updateModelPayload({ alias: "only", upstreamModel: "" })).not.toHaveProperty("from_alias");
   });
 
-  it("builds the delete payload", () => {
+  it("builds the key and model delete payloads", () => {
     expect(managedModelDeletePayload("key-1", " vendor/model ")).toEqual({ key_id: "key-1", alias: "vendor/model" });
+    expect(deleteModelPayload(" vendor/model ", null)).toEqual({ alias: "vendor/model", key_owner_id: "" });
+    expect(deleteModelPayload("m", "user-1")).toEqual({ alias: "m", key_owner_id: "user-1" });
   });
 });
 

@@ -37,6 +37,7 @@ func registerAdminKeyRoutes(engine *gin.Engine, state *authState) {
 	engine.PUT("/admin/api/providers/:id/keys/:keyID/models", handleAdminKeyModelReplace(state))
 	// Model-centric management: one row per model, with the key it uses.
 	engine.GET("/admin/api/providers/:id/models", handleAdminProviderModelList(state))
+	engine.POST("/admin/api/providers/:id/models", handleAdminProviderModelCreate(state))
 	engine.PUT("/admin/api/providers/:id/models", handleAdminProviderModelUpsert(state))
 	engine.DELETE("/admin/api/providers/:id/models", handleAdminProviderModelDelete(state))
 }
@@ -956,6 +957,165 @@ type providerModelRequest struct {
 	FallbackStatuses []int    `json:"fallback_statuses"`
 	AllowShadow      bool     `json:"allow_shadow"`
 	LegacyPosition   int      `json:"legacy_position"`
+	AuthScheme       *string  `json:"auth_scheme"`
+	AuthHeaderName   *string  `json:"auth_header_name"`
+	Secret           *string  `json:"secret"`
+	Shared           bool     `json:"shared"`
+	KeyName          *string  `json:"key_name"`
+	KeyOwnerID       *string  `json:"key_owner_id"`
+}
+
+// modelKeyName picks a key label for a new model inside the owner scope,
+// suffixing a collision so two models may share an alias on different keys.
+func modelKeyName(ctx context.Context, q providerstore.Querier, providerID, ownerID, alias string) (string, bool) {
+	base := alias
+	if len(base) > keyNameMaxLength {
+		base = base[:keyNameMaxLength]
+	}
+	for i := 1; i <= 50; i++ {
+		name := base
+		if i > 1 {
+			suffix := fmt.Sprintf(" (%d)", i)
+			keep := len(base)
+			if keep > keyNameMaxLength-len(suffix) {
+				keep = keyNameMaxLength - len(suffix)
+			}
+			name = base[:keep] + suffix
+		}
+		taken, err := providerstore.KeyNameTaken(ctx, q, providerID, ownerID, name)
+		if err != nil {
+			return "", false
+		}
+		if !taken {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// handleAdminProviderModelCreate creates one model and the key that serves it,
+// so the console manages the hierarchy provider > model > key.
+func handleAdminProviderModelCreate(state *authState) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		identity := adminIdentityOf(c)
+		providerID := strings.TrimSpace(c.Param("id"))
+		var body providerModelRequest
+		if !decodeKeyRequest(c, &body) {
+			return
+		}
+		body.Alias = strings.TrimSpace(body.Alias)
+		body.UpstreamModel = strings.TrimSpace(body.UpstreamModel)
+		if body.Alias == "" {
+			adminFieldError(c, http.StatusBadRequest, "alias", "alias is required")
+			return
+		}
+		if exists, err := providerstore.ProviderExists(ctx, state.pool, providerID); err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "read provider failed")
+			return
+		} else if !exists {
+			adminNotFoundResponse(c)
+			return
+		}
+		ownerID := identity.UserID
+		if body.Shared {
+			if !identity.Role.AtLeast(auth.RoleSuperuser) {
+				adminAPIError(c, http.StatusForbidden, "forbidden", "only a superuser may create shared models")
+				return
+			}
+			ownerID = ""
+		}
+		kw := keyWriteRequest{Secret: body.Secret, AuthHeaderName: body.AuthHeaderName}
+		scheme := providerstore.SchemeNone
+		switch {
+		case body.AuthScheme != nil:
+			scheme = strings.TrimSpace(*body.AuthScheme)
+		case body.AuthHeaderName != nil && strings.TrimSpace(*body.AuthHeaderName) != "":
+			adminFieldError(c, http.StatusBadRequest, "auth_scheme", "auth_scheme is required with auth_header_name")
+			return
+		case kw.carriesCredential():
+			scheme = providerstore.SchemeBearer
+		}
+		if noneSchemeRejectsCredential(scheme, &kw) {
+			adminFieldError(c, http.StatusUnprocessableEntity, "credential", "auth_scheme none does not accept a credential")
+			return
+		}
+		name := ""
+		if body.KeyName != nil {
+			name = strings.TrimSpace(*body.KeyName)
+			if name == "" || len(name) > keyNameMaxLength {
+				adminFieldError(c, http.StatusBadRequest, "key_name", "key_name must be 1-100 characters")
+				return
+			}
+			if taken, err := providerstore.KeyNameTaken(ctx, state.pool, providerID, ownerID, name); err != nil {
+				adminAPIError(c, http.StatusInternalServerError, "internal_error", "read provider keys failed")
+				return
+			} else if taken {
+				adminFieldError(c, http.StatusConflict, "key_name", "this key name is already used in this owner scope")
+				return
+			}
+		} else {
+			var ok bool
+			name, ok = modelKeyName(ctx, state.pool, providerID, ownerID, body.Alias)
+			if !ok {
+				adminFieldError(c, http.StatusConflict, "alias", "no free key label for this model")
+				return
+			}
+		}
+		keyID, err := providerstore.NewKeyID(ctx, state.pool)
+		if err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "allocate provider key id failed")
+			return
+		}
+		enabled := true
+		patch := kw.keyPatch()
+		patch.Enabled, patch.AuthScheme = &enabled, &scheme
+		row, err := providerstore.ApplyKeyPatch(providerstore.KeyRow{
+			ID:         keyID,
+			ProviderID: providerID,
+			OwnerID:    ownerID,
+			Name:       name,
+			Enabled:    true,
+			AuthScheme: scheme,
+		}, patch, state.keyring)
+		if err != nil {
+			adminKeyCredentialError(c, err)
+			return
+		}
+		tx, err := state.pool.Begin(ctx)
+		if err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "begin model transaction failed")
+			return
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }() //nolint:errcheck // best-effort rollback after an aborted write
+		record, err := providerstore.InsertProviderKey(ctx, tx, row)
+		if err != nil {
+			adminKeyStoreError(c, err)
+			return
+		}
+		model := providerstore.KeyModel{
+			Alias:            body.Alias,
+			UpstreamModel:    body.UpstreamModel,
+			Hidden:           body.Hidden,
+			Fallbacks:        body.Fallbacks,
+			FallbackStatuses: body.FallbackStatuses,
+			AllowShadow:      body.AllowShadow,
+			LegacyPosition:   body.LegacyPosition,
+		}
+		if err := providerstore.UpsertKeyModel(ctx, tx, record.KeyRow, "", "", model); err != nil {
+			if errors.Is(err, providerstore.ErrInvalidConfig) {
+				adminFieldError(c, http.StatusUnprocessableEntity, "models", strings.TrimPrefix(err.Error(), "providerstore: "))
+			} else {
+				adminKeyStoreError(c, err)
+			}
+			return
+		}
+		if err := tx.Commit(ctx); err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "commit model transaction failed")
+			return
+		}
+		c.JSON(http.StatusCreated, gin.H{"model": providerModelJSON(&record, &model)})
+	}
 }
 
 // handleAdminProviderModelUpsert writes one model onto the key named in the
@@ -976,7 +1136,81 @@ func handleAdminProviderModelUpsert(state *authState) gin.HandlerFunc {
 		body.Alias = strings.TrimSpace(body.Alias)
 		body.UpstreamModel = strings.TrimSpace(body.UpstreamModel)
 		if body.KeyID == "" {
-			adminFieldError(c, http.StatusBadRequest, "key_id", "key_id is required")
+			if body.Alias == "" {
+				adminFieldError(c, http.StatusBadRequest, "alias", "alias is required")
+				return
+			}
+			if body.FromAlias == "" {
+				body.FromAlias = body.Alias
+			}
+			ownerID := identity.UserID
+			if body.KeyOwnerID != nil {
+				ownerID = strings.TrimSpace(*body.KeyOwnerID)
+				if ownerID == "" && !identity.Role.AtLeast(auth.RoleSuperuser) {
+					adminAPIError(c, http.StatusForbidden, "forbidden", "only a superuser may manage shared models")
+					return
+				}
+			}
+			model := providerstore.KeyModel{
+				Alias:            body.Alias,
+				UpstreamModel:    body.UpstreamModel,
+				Hidden:           body.Hidden,
+				Fallbacks:        body.Fallbacks,
+				FallbackStatuses: body.FallbackStatuses,
+				AllowShadow:      body.AllowShadow,
+				LegacyPosition:   body.LegacyPosition,
+			}
+			tx, err := state.pool.Begin(ctx)
+			if err != nil {
+				adminAPIError(c, http.StatusInternalServerError, "internal_error", "begin model transaction failed")
+				return
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }() //nolint:errcheck // best-effort rollback after an aborted write
+			records, err := providerstore.ListProviderKeysVisibleTo(ctx, tx, providerID, identity.UserID)
+			if err != nil {
+				adminAPIError(c, http.StatusInternalServerError, "internal_error", "read provider keys failed")
+				return
+			}
+			updated := 0
+			for i := range records {
+				rec := &records[i]
+				if rec.OwnerID != ownerID || keyReachFor(identity, &rec.KeyRow) != keyReachFull {
+					continue
+				}
+				existing, err := providerstore.ListKeyModels(ctx, tx, rec.ID)
+				if err != nil {
+					adminAPIError(c, http.StatusInternalServerError, "internal_error", "read provider models failed")
+					return
+				}
+				found := false
+				for _, row := range existing {
+					if row.Alias == body.FromAlias {
+						found = true
+						break
+					}
+				}
+				if !found {
+					continue
+				}
+				if err := providerstore.UpsertKeyModel(ctx, tx, rec.KeyRow, rec.ID, body.FromAlias, model); err != nil {
+					if errors.Is(err, providerstore.ErrInvalidConfig) {
+						adminFieldError(c, http.StatusUnprocessableEntity, "models", strings.TrimPrefix(err.Error(), "providerstore: "))
+					} else {
+						adminKeyStoreError(c, err)
+					}
+					return
+				}
+				updated++
+			}
+			if updated == 0 {
+				adminNotFoundResponse(c)
+				return
+			}
+			if err := tx.Commit(ctx); err != nil {
+				adminAPIError(c, http.StatusInternalServerError, "internal_error", "commit model transaction failed")
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"updated": updated})
 			return
 		}
 		tx, err := state.pool.Begin(ctx)
@@ -1029,16 +1263,75 @@ func handleAdminProviderModelDelete(state *authState) gin.HandlerFunc {
 		identity := adminIdentityOf(c)
 		providerID := strings.TrimSpace(c.Param("id"))
 		var body struct {
-			KeyID string `json:"key_id"`
-			Alias string `json:"alias"`
+			KeyID      string  `json:"key_id"`
+			Alias      string  `json:"alias"`
+			KeyOwnerID *string `json:"key_owner_id"`
 		}
 		if !decodeKeyRequest(c, &body) {
 			return
 		}
 		body.KeyID = strings.TrimSpace(body.KeyID)
 		body.Alias = strings.TrimSpace(body.Alias)
-		if body.KeyID == "" || body.Alias == "" {
-			adminFieldError(c, http.StatusBadRequest, "key_id", "key_id and alias are required")
+		if body.Alias == "" {
+			adminFieldError(c, http.StatusBadRequest, "alias", "alias is required")
+			return
+		}
+		if body.KeyID == "" {
+			ownerID := identity.UserID
+			if body.KeyOwnerID != nil {
+				ownerID = strings.TrimSpace(*body.KeyOwnerID)
+				if ownerID == "" && !identity.Role.AtLeast(auth.RoleSuperuser) {
+					adminAPIError(c, http.StatusForbidden, "forbidden", "only a superuser may manage shared models")
+					return
+				}
+			}
+			tx, err := state.pool.Begin(ctx)
+			if err != nil {
+				adminAPIError(c, http.StatusInternalServerError, "internal_error", "begin model transaction failed")
+				return
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }() //nolint:errcheck // best-effort rollback after an aborted write
+			records, err := providerstore.ListProviderKeysVisibleTo(ctx, tx, providerID, identity.UserID)
+			if err != nil {
+				adminAPIError(c, http.StatusInternalServerError, "internal_error", "read provider keys failed")
+				return
+			}
+			removed := 0
+			for i := range records {
+				rec := &records[i]
+				if rec.OwnerID != ownerID || keyReachFor(identity, &rec.KeyRow) != keyReachFull {
+					continue
+				}
+				ok, err := providerstore.DeleteKeyModel(ctx, tx, rec.ID, body.Alias)
+				if err != nil {
+					adminAPIError(c, http.StatusInternalServerError, "internal_error", "delete model failed")
+					return
+				}
+				if !ok {
+					continue
+				}
+				removed++
+				remaining, err := providerstore.CountKeyModels(ctx, tx, rec.ID)
+				if err != nil {
+					adminAPIError(c, http.StatusInternalServerError, "internal_error", "count model keys failed")
+					return
+				}
+				if remaining == 0 {
+					if err := providerstore.DeleteProviderKey(ctx, tx, providerID, rec.ID); err != nil {
+						adminKeyStoreError(c, err)
+						return
+					}
+				}
+			}
+			if removed == 0 {
+				adminNotFoundResponse(c)
+				return
+			}
+			if err := tx.Commit(ctx); err != nil {
+				adminAPIError(c, http.StatusInternalServerError, "internal_error", "commit model transaction failed")
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"removed": removed})
 			return
 		}
 		tx, err := state.pool.Begin(ctx)
@@ -1059,6 +1352,18 @@ func handleAdminProviderModelDelete(state *authState) gin.HandlerFunc {
 		if !removed {
 			adminNotFoundResponse(c)
 			return
+		}
+		// A model owns its key: remove the key once it serves no other model.
+		remaining, err := providerstore.CountKeyModels(ctx, tx, record.ID)
+		if err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "count model keys failed")
+			return
+		}
+		if remaining == 0 {
+			if err := providerstore.DeleteProviderKey(ctx, tx, providerID, record.ID); err != nil {
+				adminKeyStoreError(c, err)
+				return
+			}
 		}
 		if err := tx.Commit(ctx); err != nil {
 			adminAPIError(c, http.StatusInternalServerError, "internal_error", "commit model transaction failed")

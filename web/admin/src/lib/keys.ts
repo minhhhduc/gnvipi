@@ -189,12 +189,7 @@ export function keyUpdatePayload(input: KeyFormInput): Record<string, unknown> {
   return keyPayload(input);
 }
 
-export interface ManagedModelInput {
-  keyId: string;
-  /** The key the row is currently on, so the server can move it in one write. */
-  fromKeyId?: string;
-  /** The stored alias when edited, so a rename is explicit. */
-  fromAlias?: string;
+export interface ModelFields {
   alias: string;
   upstreamModel: string;
   hidden?: boolean;
@@ -204,14 +199,18 @@ export interface ManagedModelInput {
   legacyPosition?: number;
 }
 
-export function managedModelPayload(input: ManagedModelInput): Record<string, unknown> {
+export interface CreateModelInput extends ModelFields {
+  keyName?: string;
+  authKey?: string;
+  apiKey?: string;
+  shared?: boolean;
+}
+
+function modelBody(input: ModelFields): Record<string, unknown> {
   const alias = input.alias.trim();
   if (!alias) throw new Error("Model is required");
   const upstream = input.upstreamModel.trim();
   return {
-    key_id: input.keyId,
-    ...(input.fromKeyId ? { from_key_id: input.fromKeyId } : {}),
-    ...(input.fromKeyId && input.fromAlias ? { from_alias: input.fromAlias } : {}),
     alias,
     upstream_model: alias.endsWith("/*") ? upstream : upstream || alias,
     hidden: !!input.hidden,
@@ -222,6 +221,40 @@ export function managedModelPayload(input: ManagedModelInput): Record<string, un
   };
 }
 
+/** Create one model together with its first key. */
+export function createModelPayload(input: CreateModelInput): Record<string, unknown> {
+  const payload = modelBody(input);
+  const auth = input.authKey?.trim() ?? "";
+  const api = input.apiKey?.trim() ?? "";
+  const scheme = auth ? "bearer" : api ? "header" : "none";
+  payload.auth_scheme = scheme;
+  if (auth || api) {
+    payload.secret = auth && api
+      ? JSON.stringify({ auth_key: auth, api_key: api, api_key_header: "x-api-key" })
+      : auth || api;
+  }
+  if (scheme === "header") payload.auth_header_name = "x-api-key";
+  const keyName = input.keyName?.trim();
+  if (keyName) payload.key_name = keyName;
+  if (input.shared) payload.shared = true;
+  return payload;
+}
+
+/** Update every key row of one model. */
+export function updateModelPayload(input: ModelFields & { fromAlias?: string; keyOwnerID?: string | null }): Record<string, unknown> {
+  return {
+    ...modelBody(input),
+    ...(input.fromAlias ? { from_alias: input.fromAlias } : {}),
+    key_owner_id: input.keyOwnerID ?? "",
+  };
+}
+
+/** Delete a model across all of its keys. */
+export function deleteModelPayload(alias: string, keyOwnerID: string | null): Record<string, unknown> {
+  return { alias: alias.trim(), key_owner_id: keyOwnerID ?? "" };
+}
+
+/** Detach one key from one model. */
 export function managedModelDeletePayload(keyId: string, alias: string): Record<string, unknown> {
   return { key_id: keyId, alias: alias.trim() };
 }

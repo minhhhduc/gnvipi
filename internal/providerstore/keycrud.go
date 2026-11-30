@@ -412,3 +412,24 @@ func ReplaceKeyModels(ctx context.Context, q Querier, key KeyRow, models []KeyMo
 	}
 	return nil
 }
+
+// CountKeyModels reports how many models one key serves.
+func CountKeyModels(ctx context.Context, q Querier, keyID string) (int, error) {
+	var count int
+	if err := q.QueryRow(ctx, `SELECT count(*) FROM key_models WHERE key_id = $1::uuid`, keyID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("providerstore: count key models: %w", err)
+	}
+	return count, nil
+}
+
+// KeyNameTaken reports whether a key name is used in the owner/provider scope.
+func KeyNameTaken(ctx context.Context, q Querier, providerID, ownerID, name string) (bool, error) {
+	var exists bool
+	if err := q.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM provider_keys
+		WHERE provider_id = $1 AND owner_id IS NOT DISTINCT FROM NULLIF($2, '')::uuid AND name = $3)`,
+		providerID, ownerID, name).Scan(&exists); err != nil {
+		return false, fmt.Errorf("providerstore: check key name: %w", err)
+	}
+	return exists, nil
+}
