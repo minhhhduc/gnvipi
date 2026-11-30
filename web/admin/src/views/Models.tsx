@@ -38,7 +38,6 @@ import {
   useUi,
 } from "../components/ui";
 import { useGateway } from "../lib/context";
-import { HealthPill } from "../components/Shell";
 import { ModelApiGuide } from "../components/ApiGuide";
 import { formatProviderTestResult, ProviderEditor, ProviderTestResultBadge } from "../components/ProviderEditor";
 
@@ -192,7 +191,7 @@ export function ModelsView({ user }: { user: AdminUser }) {
     return (
       <>
         <PageHeader title="NVIDIA Playground" sub="Shared Chrome captcha pool · no per-user key">
-          <HealthPill />
+          
           <NvidiaRescanButton role={user.role} busy={rescanBusy} onClick={() => void runRescan()} />
           <button class="btn" onClick={() => setNvidiaOpen(false)}>All providers</button>
         </PageHeader>
@@ -255,7 +254,7 @@ export function ModelsView({ user }: { user: AdminUser }) {
   return (
     <>
       <PageHeader title="Models" sub="Providers, their models and the key each model uses">
-        <HealthPill />
+        
         <span class="text-xs text-dim">{providers.length} providers</span>
         <button class="btn" onClick={() => setCallModel("automode")}>Call API</button>
         <NvidiaRescanButton role={user.role} busy={rescanBusy} onClick={() => void runRescan()} />
@@ -620,7 +619,7 @@ function ProviderKeys({
   return (
     <>
       <PageHeader title={provider.name} sub={provider.id}>
-        <HealthPill />
+        
         <button class="btn" onClick={onBack}>All providers</button>
       </PageHeader>
       {provider.base_url && (

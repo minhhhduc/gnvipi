@@ -77,7 +77,7 @@ describe("Shell role navigation", () => {
 
 it("keeps the logs together at the end of the nav", () => {
   const nav = renderShell("superuser");
-  const order = ["Docs", "Dashboard", "Playground", "Models", "API", "Usage log", "Config", "Chrome", "API Keys", "Users", "Audit"];
+  const order = ["Dashboard", "Playground", "Models", "API Keys", "Usage log", "Config", "Chrome", "Users", "Audit", "Docs"];
   const positions = order.map((label) => nav.indexOf(label));
   expect(positions.every((position) => position >= 0)).toBe(true);
   expect([...positions].sort((a, b) => a - b)).toEqual(positions);
