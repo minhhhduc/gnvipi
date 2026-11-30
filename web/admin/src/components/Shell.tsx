@@ -111,6 +111,17 @@ export function Shell({
           <nav class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1">
             {TOP_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, true))}
           </nav>
+          <details class="relative md:hidden">
+            <summary class="btn btn-sm list-none" aria-label="Menu">Menu</summary>
+            <div class="absolute right-0 top-9 z-40 w-[14rem] rounded-lg border border-line bg-panel p-2 shadow-lg">
+              <div class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Console</div>
+              {CONSOLE_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, false))}
+              {ADMIN_NAV.some((item) => pageAllowed(item.page, user.role)) && (
+                <div class="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Admin</div>
+              )}
+              {ADMIN_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, false))}
+            </div>
+          </details>
           <div class="flex shrink-0 items-center gap-2">
             <span class="hidden max-w-[12em] truncate text-xs text-dim md:block" title={displayName}>{displayName}</span>
             <span class="chip capitalize">{user.role}</span>
@@ -129,9 +140,6 @@ export function Shell({
           {ADMIN_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, false))}
         </aside>
         <div class="min-w-0 flex-1">
-          <nav class="flex items-center gap-1 overflow-x-auto border-b border-line bg-panel px-3 py-1 md:hidden">
-            {[...CONSOLE_NAV, ...ADMIN_NAV].filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item, false))}
-          </nav>
           <main class="mx-auto w-full max-w-[1240px] px-4 pt-4 pb-[60px] md:px-[26px] md:pt-[22px]">{children}</main>
         </div>
       </div>
