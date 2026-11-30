@@ -35,7 +35,7 @@ export function AutomodeNote({ protocol }: { protocol: Protocol }) {
       </div>
       {protocol === "messages" && (
         <div>
-          2. Claude Code: add the <span class="mono">env</span> block below to <span class="mono">~/.claude/settings.json</span> — it is gateway-wide and applies to every project.
+          2. Claude Code: add the <span class="mono">env</span> block below to <span class="mono">.claude/settings.json</span> — it is gateway-wide and applies to every project.
           The client only holds the <span class="font-semibold text-fg">gateway token</span> (<span class="mono">$GNVIPI_GATEWAY_TOKEN</span>, from API Keys);
           provider Auth key / API key stay on the server in the provider's keys. Leave <span class="mono">ANTHROPIC_API_KEY</span> empty.
         </div>
@@ -72,7 +72,7 @@ export function ModelApiGuide({ model }: { model: string }) {
       <Snippet label={`cURL · ${path}`} code={curlSample(protocol, alias, origin)} />
       <AutomodeNote protocol={protocol} />
       {protocol === "messages" && (
-        <Snippet label="Claude Code · ~/.claude/settings.json" code={claudeCodeSettings(origin)} />
+        <Snippet label="Claude Code · .claude/settings.json" code={claudeCodeSettings(origin, alias)} />
       )}
       {protocol === "responses" && (
         <Snippet label="Codex · ~/.codex/config.toml" code={codexConfig(alias, origin)} />
