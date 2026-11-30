@@ -96,6 +96,19 @@ func (r *Router) Resolve(ctx context.Context, userID, clientModel string, protoc
 // Credential-unresolvable candidates are skipped; when none remain the result
 // is ErrCredentialUnavailable (503). Unknown aliases are ErrModelNotFound
 // (404) and aliases known but unusable by this user are ErrKeyRequired (403).
+// splitModelName returns the provider filter and the alias to match. A name is
+// namespaced only when its first path segment names a configured provider.
+func (s *Snapshot) splitModelName(model string) (providerID, alias string) {
+	prefix, rest, ok := strings.Cut(model, "/")
+	if !ok || rest == "" {
+		return "", model
+	}
+	if _, exists := s.providers[prefix]; !exists {
+		return "", model
+	}
+	return prefix, rest
+}
+
 func (r *Router) ResolveCandidates(ctx context.Context, userID, clientModel string, protocol ir.Protocol) ([]Route, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -108,7 +121,8 @@ func (r *Router) ResolveCandidates(ctx context.Context, userID, clientModel stri
 		return nil, ErrNoSnapshot
 	}
 	view := r.accountView(snapshot, userID)
-	_, servingKey, visible := view.lookup(clientModel, snapshot.isProtected)
+	_, alias := snapshot.splitModelName(clientModel)
+	_, servingKey, visible := view.lookup(alias, snapshot.isProtected)
 	primary, err := selectPrimary(snapshot, userID, clientModel)
 	if err != nil {
 		if errors.Is(err, ErrModelNotFound) {
@@ -120,7 +134,7 @@ func (r *Router) ResolveCandidates(ctx context.Context, userID, clientModel stri
 				view.evict(servingKey)
 				return nil, ErrModelNotAvailable
 			}
-			if retiredKey, ok := view.retiredKey(clientModel); ok {
+			if retiredKey, ok := view.retiredKey(alias); ok {
 				view.evict(retiredKey)
 				return nil, ErrModelNotAvailable
 			}
@@ -188,47 +202,48 @@ func selectPrimary(snapshot *Snapshot, userID, model string) ([]selected, error)
 	return selectExactOnly(snapshot, userID, model, false)
 }
 
-func selectExactOnly(snapshot *Snapshot, userID, model string, exactOnly bool) ([]selected, error) {
+func selectExactOnly(snapshot *Snapshot, userID, rawModel string, exactOnly bool) ([]selected, error) {
+	providerFilter, model := snapshot.splitModelName(rawModel)
 	if state, ok := snapshot.modelState[model]; ok && (state.Hidden || state.Deleted) {
 		return nil, ErrModelHidden
 	}
-	if entry, ok := snapshot.sharedIDs[model]; ok {
-		if selections, err := selectSharedID(snapshot, userID, model, entry); err != nil {
+	if entry, ok := snapshot.sharedIDs[rawModel]; ok {
+		if selections, err := selectSharedID(snapshot, userID, rawModel, entry); err != nil {
 			return nil, err
 		} else if len(selections) > 0 {
 			return selections, nil
 		}
 	}
 	if list := snapshot.personalEx[userID][model]; len(list) > 0 {
-		if selections, err := pickExact(list, model, snapshot.isProtected); err != nil {
+		if selections, err := pickExact(list, model, snapshot.isProtected, providerFilter); err != nil {
 			return nil, err
 		} else if len(selections) > 0 {
 			return selections, nil
 		}
 	}
 	if !exactOnly {
-		if selections, err := pickWildcard(snapshot.personalWc[userID], model, snapshot.isProtected); err != nil {
+		if selections, err := pickWildcard(snapshot.personalWc[userID], model, snapshot.isProtected, providerFilter); err != nil {
 			return nil, err
 		} else if len(selections) > 0 {
 			return selections, nil
 		}
 	}
 	if list := snapshot.sharedEx[model]; len(list) > 0 {
-		if selections, err := pickExact(list, model, snapshot.isProtected); err != nil {
+		if selections, err := pickExact(list, model, snapshot.isProtected, providerFilter); err != nil {
 			return nil, err
 		} else if len(selections) > 0 {
 			return selections, nil
 		}
 	}
 	if !exactOnly {
-		if selections, err := pickWildcard(snapshot.sharedWc, model, snapshot.isProtected); err != nil {
+		if selections, err := pickWildcard(snapshot.sharedWc, model, snapshot.isProtected, providerFilter); err != nil {
 			return nil, err
 		} else if len(selections) > 0 {
 			return selections, nil
 		}
 	}
-	if snapshot.aliasKnown(model) {
-		providerID, hidden := snapshot.knownProvider(model)
+	if snapshot.aliasKnown(model, providerFilter) {
+		providerID, hidden := snapshot.knownProvider(model, providerFilter)
 		switch {
 		case providerID != "":
 			return nil, fmt.Errorf("%w: provider %q requires a key for alias %q; add an enabled provider key",
@@ -258,7 +273,7 @@ func selectSharedID(snapshot *Snapshot, userID, id string, entry *sharedID) ([]s
 	if state, ok := snapshot.modelState[entry.alias]; ok && (state.Hidden || state.Deleted) {
 		return nil, ErrModelHidden
 	}
-	selections, err := pickExact(entry.list, entry.alias, snapshot.isProtected)
+	selections, err := pickExact(entry.list, entry.alias, snapshot.isProtected, "")
 	if err != nil {
 		return nil, err
 	}
@@ -268,10 +283,13 @@ func selectSharedID(snapshot *Snapshot, userID, id string, entry *sharedID) ([]s
 	return selections, nil
 }
 
-func pickExact(list []*candidate, model string, isProtected func(string) bool) ([]selected, error) {
+func pickExact(list []*candidate, model string, isProtected func(string) bool, providerID string) ([]selected, error) {
 	var out []selected
 	hidden := false
 	for _, c := range list {
+		if providerID != "" && c.providerID != providerID {
+			continue
+		}
 		if isProtected != nil && isProtected(model) && !c.allowShadow {
 			continue
 		}
@@ -290,11 +308,14 @@ func pickExact(list []*candidate, model string, isProtected func(string) bool) (
 	return nil, nil
 }
 
-func pickWildcard(list []*candidate, model string, isProtected func(string) bool) ([]selected, error) {
+func pickWildcard(list []*candidate, model string, isProtected func(string) bool, providerID string) ([]selected, error) {
 	var out []selected
 	bestPrefix := -1
 	hidden := false
 	for _, c := range list {
+		if providerID != "" && c.providerID != providerID {
+			continue
+		}
 		prefix := strings.TrimSuffix(c.alias, "*")
 		if !strings.HasPrefix(model, prefix) || len(model) <= len(prefix) {
 			continue
@@ -331,12 +352,41 @@ func wildcardUpstream(c *candidate, suffix string) string {
 	return wildcardUpstreamValue(c.upstreamModel, suffix)
 }
 
-func (s *Snapshot) aliasKnown(model string) bool {
-	if s.knownEx[model] {
-		return true
+func (s *Snapshot) aliasKnown(model, providerID string) bool {
+	if providerID == "" {
+		if s.knownEx[model] {
+			return true
+		}
+		for _, prefix := range s.knownWc {
+			if strings.HasPrefix(model, prefix) && len(model) > len(prefix) {
+				return true
+			}
+		}
+		return false
 	}
-	for _, prefix := range s.knownWc {
-		if strings.HasPrefix(model, prefix) && len(model) > len(prefix) {
+	for _, list := range s.personalEx {
+		for _, c := range list[model] {
+			if c.providerID == providerID {
+				return true
+			}
+		}
+	}
+	for _, c := range s.sharedEx[model] {
+		if c.providerID == providerID {
+			return true
+		}
+	}
+	for _, list := range s.personalWc {
+		for _, c := range list {
+			prefix := strings.TrimSuffix(c.alias, "*")
+			if c.providerID == providerID && strings.HasPrefix(model, prefix) && len(model) > len(prefix) {
+				return true
+			}
+		}
+	}
+	for _, c := range s.sharedWc {
+		prefix := strings.TrimSuffix(c.alias, "*")
+		if c.providerID == providerID && strings.HasPrefix(model, prefix) && len(model) > len(prefix) {
 			return true
 		}
 	}
@@ -348,10 +398,10 @@ func (s *Snapshot) aliasKnown(model string) bool {
 // skips hidden mappings and aliases that cannot shadow a protected model, and
 // returns only an identifier, never credential material. hidden reports that a
 // hidden mapping matched, so an alias known only through hidden rows is a 404.
-func (s *Snapshot) knownProvider(model string) (providerID string, hidden bool) {
+func (s *Snapshot) knownProvider(model, filter string) (providerID string, hidden bool) {
 	var personalExact *candidate
 	for _, byAlias := range s.personalEx {
-		list, hadHidden := s.eligibleCandidates(byAlias[model], model)
+		list, hadHidden := s.eligibleCandidates(byAlias[model], model, filter)
 		hidden = hidden || hadHidden
 		if c := minCandidate(list); c != nil && (personalExact == nil || candidateLess(c, personalExact)) {
 			personalExact = c
@@ -362,7 +412,7 @@ func (s *Snapshot) knownProvider(model string) (providerID string, hidden bool) 
 	}
 	var lists [][]*candidate
 	for _, list := range s.personalWc {
-		eligible, hadHidden := s.eligibleCandidates(list, model)
+		eligible, hadHidden := s.eligibleCandidates(list, model, filter)
 		hidden = hidden || hadHidden
 		if len(eligible) > 0 {
 			lists = append(lists, eligible)
@@ -371,12 +421,12 @@ func (s *Snapshot) knownProvider(model string) (providerID string, hidden bool) 
 	if c := longestWildcard(lists, model); c != nil {
 		return c.providerID, false
 	}
-	list, hadHidden := s.eligibleCandidates(s.sharedEx[model], model)
+	list, hadHidden := s.eligibleCandidates(s.sharedEx[model], model, filter)
 	hidden = hidden || hadHidden
 	if c := minCandidate(list); c != nil {
 		return c.providerID, false
 	}
-	sharedWildcards, hadHidden := s.eligibleCandidates(s.sharedWc, model)
+	sharedWildcards, hadHidden := s.eligibleCandidates(s.sharedWc, model, filter)
 	hidden = hidden || hadHidden
 	if c := longestWildcard([][]*candidate{sharedWildcards}, model); c != nil {
 		return c.providerID, false
@@ -388,11 +438,14 @@ func (s *Snapshot) knownProvider(model string) (providerID string, hidden bool) 
 // protected model from the missing-key decision. The protected rule wins over
 // hidden, matching pickExact, so a knowingly blocked shadow is not reported as
 // hidden either.
-func (s *Snapshot) eligibleCandidates(list []*candidate, model string) ([]*candidate, bool) {
+func (s *Snapshot) eligibleCandidates(list []*candidate, model, providerID string) ([]*candidate, bool) {
 	var out []*candidate
 	hidden := false
 	blocked := s.isProtected != nil && s.isProtected(model)
 	for _, c := range list {
+		if providerID != "" && c.providerID != providerID {
+			continue
+		}
 		if blocked && !c.allowShadow {
 			continue
 		}

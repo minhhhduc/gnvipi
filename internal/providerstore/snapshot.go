@@ -153,6 +153,9 @@ type AvailableModel struct {
 	ProviderID    string
 	Alias         string
 	UpstreamModel string
+	// Name is the caller-facing model name: {provider}/{alias} for a personal
+	// mapping, and the shared public id for a shared one.
+	Name string
 	// PublicID is set for a shared mapping: the id a caller selects instead of
 	// the alias. It is empty for the caller's own mappings.
 	PublicID string
@@ -204,9 +207,11 @@ func (s *Snapshot) AvailableModels(userID string, allAccounts bool) []AvailableM
 			ProviderID:    c.providerID,
 			Alias:         c.alias,
 			UpstreamModel: c.upstreamModel,
+			Name:          c.providerID + "/" + c.alias,
 		}
 		if c.shared {
 			model.PublicID = PublicModelID(c.providerID, c.alias)
+			model.Name = model.PublicID
 		}
 		out = append(out, model)
 	}
@@ -326,7 +331,7 @@ func (s *Snapshot) ModelAliases() []ModelAlias {
 		for alias, list := range aliases {
 			for _, c := range list {
 				if !c.hidden {
-					add(alias, c.providerID)
+					add(c.providerID+"/"+alias, c.providerID)
 					break
 				}
 			}
