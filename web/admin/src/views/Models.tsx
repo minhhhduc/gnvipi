@@ -321,7 +321,7 @@ export function ModelsView({ user }: { user: AdminUser }) {
                 {tests[provider.id] && <ProviderTestResultBadge result={tests[provider.id]} className="ml-auto max-w-full justify-end" />}
               </div>
               {operator && menu === provider.id && (
-                <div class="absolute right-2 top-10 z-10 w-[150px] rounded-lg border border-line2 bg-panel p-1 shadow-lg">
+                <div class="absolute right-2 top-10 z-10 w-max min-w-[10em] max-w-[16em] rounded-lg border border-line2 bg-panel p-1 shadow-lg">
                   <MenuRow label="Edit provider" onClick={() => { setMenu(null); setEditor({ open: true, provider }); }} />
                   <MenuRow label="Test connection" onClick={() => void runProviderTest(provider)} />
                   <MenuRow label="Delete provider…" danger onClick={() => { setMenu(null); setConfirmDelete(provider); }} />
@@ -627,15 +627,17 @@ function ProviderKeys({
 
       <Card>
         <CardHead title="Models" sub={`${groups.length} models · ${models.length} keys`}>
+          <button class="btn btn-primary btn-sm" onClick={() => setModelDialog({ kind: "add" })}>New model</button>
+        </CardHead>
+        <div class="border-b border-line px-[15px] py-2">
           <input
-            class="input h-7 w-[210px]"
+            class="input h-8 w-full sm:max-w-[20em]"
             placeholder="Filter models or keys"
             aria-label="Filter models or keys"
             value={modelFilter}
             onInput={(e) => setModelFilter((e.currentTarget as HTMLInputElement).value)}
           />
-          <button class="btn btn-primary btn-sm" onClick={() => setModelDialog({ kind: "add" })}>New model</button>
-        </CardHead>
+        </div>
         {loading && groups.length === 0 ? (
           <Empty title="Loading…" body="Reading provider models." />
         ) : visibleGroups.length === 0 ? (
@@ -654,7 +656,7 @@ function ProviderKeys({
                 <div class="px-[15px] py-3" key={groupKey}>
                   <div class="flex flex-wrap items-center gap-2">
                     <div class="min-w-0 flex-1">
-                      <div class="mono text-[13px] font-semibold">{group.alias}</div>
+                      <div class="mono truncate text-[13px] font-semibold" title={group.alias}>{group.alias}</div>
                       <div class="text-[11px] text-dim">
                         {group.upstreamModel || "—"} · {group.rows.length} {group.rows.length === 1 ? "key" : "keys"}
                         {group.keyOwnerID === null ? " · shared" : ""}
@@ -684,13 +686,13 @@ function ProviderKeys({
                           />
                         </div>
                       )}
-                      <div class="max-h-64 divide-y divide-line overflow-y-auto">
+                      <div class="scroll-area max-h-[12em] divide-y divide-line overflow-y-auto">
                         {rows.map((row) => {
                           const key = keyFor(row);
                           const reach = key ? keyReach(user, key) : "none";
                           return (
                             <div class="flex flex-wrap items-center gap-2 px-2.5 py-1.5" key={row.key_id}>
-                              <span class="mono text-[12px]">{key?.name ?? row.key_name}</span>
+                              <span class="mono max-w-[18em] truncate text-[12px]" title={key?.name ?? row.key_name}>{key?.name ?? row.key_name}</span>
                               <span class="text-[11px] text-dim">
                                 {key ? keyCredentialLabel(key) : "No key"}
                                 {key && !key.enabled ? " · disabled" : ""}
@@ -715,7 +717,7 @@ function ProviderKeys({
                                   shared
                                 </label>
                               )}
-                              <span class="ml-auto flex flex-wrap gap-1.5">
+                              <span class="ml-auto flex flex-wrap justify-end gap-1.5">
                                 {key && reach === "full" && (
                                   <button class="btn btn-sm" onClick={() => setKeyDialog(key)}>Edit key</button>
                                 )}
