@@ -95,8 +95,9 @@ The console (provider view and playground picker) shows that id in place of the
 alias and omits the upstream model and the fallbacks; a request naming the id
 routes to the shared mapping, and the id, not the alias, is echoed back in
 `model` and in stats. Personal mappings keep their alias: their owner supplies
-the credential, so nothing there is the operator's to hide. Alias uniqueness
-stays per key, so two of one account's keys may carry the same alias; the
+the credential, so nothing there is the operator's to hide. A personal alias is
+unique per key, so two of one account's keys may carry the same alias; shared
+keys keep one alias per provider so a public id never names two mappings. The
 provider ID is part of the derivation, so the same alias on two providers
 yields two different ids.
 

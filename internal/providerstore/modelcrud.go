@@ -14,11 +14,13 @@ var ErrKeyModelNotFound = errors.New("providerstore: key model not found")
 
 // UpsertKeyModel writes one model onto key.
 //
-// fromKeyID names the row being edited. When it differs from key.ID the row
-// moves, which the schema permits only within one owner scope: the UPDATE is
-// scoped by provider and owner, so a foreign source is simply not found. An
-// empty fromKeyID updates the model already on key, or inserts it.
-func UpsertKeyModel(ctx context.Context, q Querier, key KeyRow, fromKeyID string, model KeyModel) error {
+// fromKeyID and fromAlias name the row being edited. When fromKeyID differs
+// from key.ID the row moves, which the schema permits only within one owner
+// scope: the UPDATE is scoped by provider and owner, so a foreign source is
+// simply not found. fromAlias defaults to the new alias, so a rename names the
+// stored alias explicitly. An empty fromKeyID updates the model already on key,
+// or inserts it.
+func UpsertKeyModel(ctx context.Context, q Querier, key KeyRow, fromKeyID, fromAlias string, model KeyModel) error {
 	alias := strings.TrimSpace(model.Alias)
 	upstream := strings.TrimSpace(model.UpstreamModel)
 	fallbacks, err := json.Marshal(model.Fallbacks)
@@ -48,7 +50,7 @@ func UpsertKeyModel(ctx context.Context, q Querier, key KeyRow, fromKeyID string
 		LegacyPosition:   model.LegacyPosition,
 	}
 	if err := ValidateKeyModelRow(row); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+		return err
 	}
 
 	if fromKeyID == "" {
@@ -75,13 +77,17 @@ func UpsertKeyModel(ctx context.Context, q Querier, key KeyRow, fromKeyID string
 		return nil
 	}
 
+	fromAlias = strings.TrimSpace(fromAlias)
+	if fromAlias == "" {
+		fromAlias = alias
+	}
 	tag, err := q.Exec(ctx, `UPDATE key_models
-		SET key_id = $1::uuid, upstream_model = $2, hidden = $3, fallbacks = $4::jsonb,
-		    fallback_statuses = $5::jsonb, allow_shadow = $6, legacy_position = $7
-		WHERE key_id = $8::uuid AND alias = $9
-		  AND provider_id = $10 AND owner_id IS NOT DISTINCT FROM NULLIF($11, '')::uuid`,
-		key.ID, upstream, model.Hidden, string(fallbacks), string(statuses),
-		model.AllowShadow, model.LegacyPosition, fromKeyID, alias, key.ProviderID, key.OwnerID)
+		SET key_id = $1::uuid, alias = $2, upstream_model = $3, hidden = $4, fallbacks = $5::jsonb,
+		    fallback_statuses = $6::jsonb, allow_shadow = $7, legacy_position = $8
+		WHERE key_id = $9::uuid AND alias = $10
+		  AND provider_id = $11 AND owner_id IS NOT DISTINCT FROM NULLIF($12, '')::uuid`,
+		key.ID, alias, upstream, model.Hidden, string(fallbacks), string(statuses),
+		model.AllowShadow, model.LegacyPosition, fromKeyID, fromAlias, key.ProviderID, key.OwnerID)
 	if err != nil {
 		return keyModelConstraintError(err)
 	}

@@ -75,7 +75,7 @@ func TestUpsertKeyModelMovesWithinAnOwnerScope(t *testing.T) {
 	second := modelcrudKey(t, ctx, tx, providerID, owner, "second")
 
 	model := KeyModel{Alias: "m1", UpstreamModel: "up-one"}
-	if err := UpsertKeyModel(ctx, tx, first, "", model); err != nil {
+	if err := UpsertKeyModel(ctx, tx, first, "", "", model); err != nil {
 		t.Fatalf("insert model: %v", err)
 	}
 	if got := modelcrudModels(t, ctx, tx, first); len(got) != 1 || got[0].UpstreamModel != "up-one" {
@@ -83,7 +83,7 @@ func TestUpsertKeyModelMovesWithinAnOwnerScope(t *testing.T) {
 	}
 
 	model.UpstreamModel = "up-moved"
-	if err := UpsertKeyModel(ctx, tx, second, first.ID, model); err != nil {
+	if err := UpsertKeyModel(ctx, tx, second, first.ID, "", model); err != nil {
 		t.Fatalf("move model: %v", err)
 	}
 	if got := modelcrudModels(t, ctx, tx, first); len(got) != 0 {
@@ -94,22 +94,29 @@ func TestUpsertKeyModelMovesWithinAnOwnerScope(t *testing.T) {
 	}
 
 	model.UpstreamModel = "up-updated"
-	if err := UpsertKeyModel(ctx, tx, second, second.ID, model); err != nil {
+	if err := UpsertKeyModel(ctx, tx, second, second.ID, "", model); err != nil {
 		t.Fatalf("update model: %v", err)
 	}
 	if got := modelcrudModels(t, ctx, tx, second); len(got) != 1 || got[0].UpstreamModel != "up-updated" {
 		t.Fatalf("updated models = %+v, want one updated row", got)
 	}
 
-	if err := UpsertKeyModel(ctx, tx, second, "", KeyModel{Alias: "bad alias", UpstreamModel: "up"}); !errors.Is(err, ErrInvalidConfig) {
+	if err := UpsertKeyModel(ctx, tx, second, second.ID, "m1", KeyModel{Alias: "m2", UpstreamModel: "up-updated"}); err != nil {
+		t.Fatalf("rename model: %v", err)
+	}
+	if got := modelcrudModels(t, ctx, tx, second); len(got) != 1 || got[0].Alias != "m2" {
+		t.Fatalf("renamed models = %+v, want one m2 row", got)
+	}
+
+	if err := UpsertKeyModel(ctx, tx, second, "", "", KeyModel{Alias: "bad alias", UpstreamModel: "up"}); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("invalid alias error = %v, want ErrInvalidConfig", err)
 	}
 
-	removed, err := DeleteKeyModel(ctx, tx, second.ID, "m1")
+	removed, err := DeleteKeyModel(ctx, tx, second.ID, "m2")
 	if err != nil || !removed {
 		t.Fatalf("delete model = %v, %v; want removed", removed, err)
 	}
-	if removed, err := DeleteKeyModel(ctx, tx, second.ID, "m1"); err != nil || removed {
+	if removed, err := DeleteKeyModel(ctx, tx, second.ID, "m2"); err != nil || removed {
 		t.Fatalf("second delete = %v, %v; want no row removed", removed, err)
 	}
 }
@@ -136,10 +143,10 @@ func TestUpsertKeyModelKeepsOwnerScopesApart(t *testing.T) {
 	theirs := modelcrudKey(t, ctx, tx, providerID, other, "theirs")
 
 	model := KeyModel{Alias: "shared-name", UpstreamModel: "up"}
-	if err := UpsertKeyModel(ctx, tx, mine, "", model); err != nil {
+	if err := UpsertKeyModel(ctx, tx, mine, "", "", model); err != nil {
 		t.Fatalf("insert own model: %v", err)
 	}
-	if err := UpsertKeyModel(ctx, tx, theirs, "", model); err != nil {
+	if err := UpsertKeyModel(ctx, tx, theirs, "", "", model); err != nil {
 		t.Fatalf("insert other owner model: %v", err)
 	}
 	if got := modelcrudModels(t, ctx, tx, mine); len(got) != 1 {
@@ -149,7 +156,7 @@ func TestUpsertKeyModelKeepsOwnerScopesApart(t *testing.T) {
 		t.Fatalf("other owner models = %+v, want an independent row", got)
 	}
 	// A move cannot pull a model across owner scopes.
-	if err := UpsertKeyModel(ctx, tx, theirs, mine.ID, KeyModel{Alias: "shared-name", UpstreamModel: "hijack"}); !errors.Is(err, ErrKeyModelNotFound) {
+	if err := UpsertKeyModel(ctx, tx, theirs, mine.ID, "", KeyModel{Alias: "shared-name", UpstreamModel: "hijack"}); !errors.Is(err, ErrKeyModelNotFound) {
 		t.Fatalf("cross-owner move error = %v, want ErrKeyModelNotFound", err)
 	}
 	if got := modelcrudModels(t, ctx, tx, mine); len(got) != 1 || got[0].UpstreamModel != "up" {
@@ -176,10 +183,10 @@ func TestUpsertKeyModelMovesBetweenSharedKeys(t *testing.T) {
 	second := modelcrudKey(t, ctx, tx, providerID, "", "shared-two")
 
 	model := KeyModel{Alias: "m1", UpstreamModel: "up"}
-	if err := UpsertKeyModel(ctx, tx, first, "", model); err != nil {
+	if err := UpsertKeyModel(ctx, tx, first, "", "", model); err != nil {
 		t.Fatalf("insert shared model: %v", err)
 	}
-	if err := UpsertKeyModel(ctx, tx, second, first.ID, model); err != nil {
+	if err := UpsertKeyModel(ctx, tx, second, first.ID, "", model); err != nil {
 		t.Fatalf("move shared model: %v", err)
 	}
 	if got := modelcrudModels(t, ctx, tx, first); len(got) != 0 {
@@ -187,5 +194,9 @@ func TestUpsertKeyModelMovesBetweenSharedKeys(t *testing.T) {
 	}
 	if got := modelcrudModels(t, ctx, tx, second); len(got) != 1 {
 		t.Fatalf("second shared key models = %+v, want the model", got)
+	}
+	// Shared aliases stay provider-wide unique, unlike personal aliases.
+	if err := UpsertKeyModel(ctx, tx, first, "", "", model); !errors.Is(err, ErrDuplicateSharedAlias) {
+		t.Fatalf("shared alias collision error = %v, want ErrDuplicateSharedAlias", err)
 	}
 }

@@ -28,6 +28,9 @@ var (
 	ErrProviderNotFound = errors.New("providerstore: provider not found")
 	// ErrDuplicateKeyAlias means a model alias is already used on the key.
 	ErrDuplicateKeyAlias = errors.New("providerstore: provider key model alias already exists")
+	// ErrDuplicateSharedAlias means another shared key of the provider already
+	// serves that alias; shared aliases are provider-wide.
+	ErrDuplicateSharedAlias = errors.New("providerstore: shared key model alias already exists")
 )
 
 // KeyRecord is a provider_keys row plus its server-assigned timestamps.
@@ -59,7 +62,9 @@ func keyModelConstraintError(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		switch pgErr.ConstraintName {
-		case "key_models_shared_alias_uq", "key_models_pkey":
+		case "key_models_shared_alias_uq":
+			return fmt.Errorf("%w: %s", ErrDuplicateSharedAlias, pgErr.Detail)
+		case "key_models_pkey":
 			return fmt.Errorf("%w: %s", ErrDuplicateKeyAlias, pgErr.Detail)
 		}
 	}
@@ -377,7 +382,7 @@ func ReplaceKeyModels(ctx context.Context, q Querier, key KeyRow, models []KeyMo
 			LegacyPosition:   model.LegacyPosition,
 		}
 		if err := ValidateKeyModelRow(row); err != nil {
-			return fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+			return err
 		}
 		rows = append(rows, row)
 	}

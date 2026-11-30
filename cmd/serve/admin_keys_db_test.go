@@ -468,14 +468,16 @@ func TestDBAdminProviderModels_ModelCentricCRUD(t *testing.T) {
 		t.Fatalf("initial models = %v, want none", rows)
 	}
 
+	// The request is trimmed, and the response echoes the stored alias.
 	res := makeRequest(t, h.engine, http.MethodPut, modelsPath, gin.H{
-		"key_id": keyAID, "alias": "m/1", "upstream_model": "up-one",
+		"key_id": keyAID, "alias": " m/1 ", "upstream_model": " up-one ",
 	}, user.headers)
 	if res.Code != http.StatusOK {
 		t.Fatalf("add model = %d (body %s)", res.Code, res.Body.String())
 	}
-	if rows := modelRows(); len(rows) != 1 || decodeBody(t, res)["model"].(map[string]any)["key_id"] != keyAID {
-		t.Fatalf("models after add = %v, want one row on key a", rows)
+	added := decodeBody(t, res)["model"].(map[string]any)
+	if added["alias"] != "m/1" || added["upstream_model"] != "up-one" || added["key_id"] != keyAID {
+		t.Fatalf("added model = %v, want trimmed m/1 on key a", added)
 	}
 
 	// Moving the row to key b removes it from key a in the same write.
@@ -494,6 +496,18 @@ func TestDBAdminProviderModels_ModelCentricCRUD(t *testing.T) {
 		t.Fatalf("moved row = %v, want key b with the new upstream", row)
 	}
 
+	// Renaming names the stored alias explicitly.
+	res = makeRequest(t, h.engine, http.MethodPut, modelsPath, gin.H{
+		"key_id": keyBID, "from_key_id": keyBID, "from_alias": "m/1", "alias": "m/2", "upstream_model": "up-moved",
+	}, user.headers)
+	if res.Code != http.StatusOK {
+		t.Fatalf("rename model = %d (body %s)", res.Code, res.Body.String())
+	}
+	rows = modelRows()
+	if len(rows) != 1 || rows[0].(map[string]any)["alias"] != "m/2" || rows[0].(map[string]any)["key_id"] != keyBID {
+		t.Fatalf("models after rename = %v, want m/2 on key b", rows)
+	}
+
 	// The same alias on another key of the same owner is a separate model.
 	res = makeRequest(t, h.engine, http.MethodPut, modelsPath, gin.H{
 		"key_id": keyAID, "alias": "m/1", "upstream_model": "up-own",
@@ -505,7 +519,7 @@ func TestDBAdminProviderModels_ModelCentricCRUD(t *testing.T) {
 		t.Fatalf("models after reusing the alias = %v, want two rows", rows)
 	}
 
-	res = makeRequest(t, h.engine, http.MethodDelete, modelsPath, gin.H{"key_id": keyBID, "alias": "m/1"}, user.headers)
+	res = makeRequest(t, h.engine, http.MethodDelete, modelsPath, gin.H{"key_id": keyBID, "alias": "m/2"}, user.headers)
 	if res.Code != http.StatusOK {
 		t.Fatalf("delete model = %d (body %s)", res.Code, res.Body.String())
 	}

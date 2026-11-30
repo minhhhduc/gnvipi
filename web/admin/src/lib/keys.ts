@@ -193,6 +193,8 @@ export interface ManagedModelInput {
   keyId: string;
   /** The key the row is currently on, so the server can move it in one write. */
   fromKeyId?: string;
+  /** The stored alias when edited, so a rename is explicit. */
+  fromAlias?: string;
   alias: string;
   upstreamModel: string;
   hidden?: boolean;
@@ -209,6 +211,7 @@ export function managedModelPayload(input: ManagedModelInput): Record<string, un
   return {
     key_id: input.keyId,
     ...(input.fromKeyId ? { from_key_id: input.fromKeyId } : {}),
+    ...(input.fromKeyId && input.fromAlias ? { from_alias: input.fromAlias } : {}),
     alias,
     upstream_model: alias.endsWith("/*") ? upstream : upstream || alias,
     hidden: !!input.hidden,

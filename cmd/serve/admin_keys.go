@@ -193,6 +193,8 @@ func adminKeyStoreError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, providerstore.ErrDuplicateKeyAlias):
 		adminFieldError(c, http.StatusConflict, "alias", "this alias is already used on this key")
+	case errors.Is(err, providerstore.ErrDuplicateSharedAlias):
+		adminFieldError(c, http.StatusConflict, "alias", "this alias is already used by another shared key of this provider")
 	case errors.Is(err, providerstore.ErrKeyNotFound), errors.Is(err, providerstore.ErrProviderNotFound):
 		adminNotFoundResponse(c)
 	case errors.As(err, &pgErr) && pgErr.Code == "23503":
@@ -946,6 +948,7 @@ func handleAdminProviderModelList(state *authState) gin.HandlerFunc {
 type providerModelRequest struct {
 	KeyID            string   `json:"key_id"`
 	FromKeyID        string   `json:"from_key_id"`
+	FromAlias        string   `json:"from_alias"`
 	Alias            string   `json:"alias"`
 	UpstreamModel    string   `json:"upstream_model"`
 	Hidden           bool     `json:"hidden"`
@@ -969,6 +972,9 @@ func handleAdminProviderModelUpsert(state *authState) gin.HandlerFunc {
 		}
 		body.KeyID = strings.TrimSpace(body.KeyID)
 		body.FromKeyID = strings.TrimSpace(body.FromKeyID)
+		body.FromAlias = strings.TrimSpace(body.FromAlias)
+		body.Alias = strings.TrimSpace(body.Alias)
+		body.UpstreamModel = strings.TrimSpace(body.UpstreamModel)
 		if body.KeyID == "" {
 			adminFieldError(c, http.StatusBadRequest, "key_id", "key_id is required")
 			return
@@ -992,11 +998,15 @@ func handleAdminProviderModelUpsert(state *authState) gin.HandlerFunc {
 			AllowShadow:      body.AllowShadow,
 			LegacyPosition:   body.LegacyPosition,
 		}
-		if err := providerstore.UpsertKeyModel(ctx, tx, record.KeyRow, body.FromKeyID, model); err != nil {
+		if err := providerstore.UpsertKeyModel(ctx, tx, record.KeyRow, body.FromKeyID, body.FromAlias, model); err != nil {
+			var pgErr *pgconn.PgError
 			switch {
 			case errors.Is(err, providerstore.ErrInvalidConfig):
 				adminFieldError(c, http.StatusUnprocessableEntity, "models", strings.TrimPrefix(err.Error(), "providerstore: "))
 			case errors.Is(err, providerstore.ErrKeyModelNotFound):
+				adminNotFoundResponse(c)
+			case errors.As(err, &pgErr) && pgErr.Code == "23503":
+				// The key vanished between the reach check and the write.
 				adminNotFoundResponse(c)
 			default:
 				adminKeyStoreError(c, err)

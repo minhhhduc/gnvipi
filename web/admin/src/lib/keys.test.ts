@@ -326,10 +326,11 @@ describe("managed model rows", () => {
 
   it("builds a move payload with the source key", () => {
     expect(
-      managedModelPayload({ keyId: "key-2", fromKeyId: "key-1", alias: " vendor/model ", upstreamModel: "" }),
+      managedModelPayload({ keyId: "key-2", fromKeyId: "key-1", fromAlias: "vendor/old", alias: " vendor/model ", upstreamModel: "" }),
     ).toEqual({
       key_id: "key-2",
       from_key_id: "key-1",
+      from_alias: "vendor/old",
       alias: "vendor/model",
       upstream_model: "vendor/model",
       hidden: false,

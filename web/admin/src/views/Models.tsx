@@ -460,6 +460,7 @@ function ProviderKeys({
     await saveModel({
       keyId: keyID,
       fromKeyId: model.key_id,
+      fromAlias: model.alias,
       alias: model.alias,
       upstreamModel: model.upstream_model,
       hidden: model.hidden,
@@ -891,6 +892,7 @@ function ModelEditorDialog({
     onSave({
       keyId: keyID,
       fromKeyId: target?.key_id,
+      fromAlias: target?.alias,
       alias: model,
       upstreamModel: buildUpstreamModel(model, upstream),
       hidden,
@@ -911,7 +913,7 @@ function ModelEditorDialog({
       <div class="space-y-3">
         <label class="block text-xs font-semibold">
           Model
-          <input class="input mono mt-1" value={alias} disabled={!!target} autoFocus
+          <input class="input mono mt-1" value={alias} autoFocus
             placeholder="vendor/model"
             onInput={(e) => setAlias((e.currentTarget as HTMLInputElement).value)} />
         </label>
