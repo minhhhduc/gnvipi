@@ -76,6 +76,8 @@ services:
       # No default secret: keep interpolation optional for db-only selection,
       # but set a real key before starting the serve service.
       GNVIPI_MASTER_KEY: "${GNVIPI_MASTER_KEY:-}"
+      # Required: never seed the built-in root account from a baked-in default.
+      GNVIPI_ROOT_PASSWORD: "${GNVIPI_ROOT_PASSWORD:?set GNVIPI_ROOT_PASSWORD in .env}"
       GNVIPI_MASTER_KEY_VERSION: ${GNVIPI_MASTER_KEY_VERSION:-1}
       GNVIPI_DB_MAX_CONNS: ${GNVIPI_DB_MAX_CONNS:-10}
       # Trust loopback proxies (e.g. cloudflared sidecar) for X-Forwarded-Proto.

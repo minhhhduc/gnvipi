@@ -62,11 +62,12 @@ completion, and starts `serve`:
 | Windows | `.\scripts\windows\deploy.ps1` (or `deploy.bat`) |
 
 Options: `--no-build` / `-NoBuild` reuses existing images, `--down` / `-Down`
-stops the stack and keeps volumes. Open `http://127.0.0.1:8080/admin` (redirects
-to the dashboard at `/`) and sign in as `gnvipi` — on a fresh database the
-password is `gnvipi` and the console forces you to change it (set
-`GNVIPI_ROOT_PASSWORD` to pick your own). Add providers on the **Models** page,
-and use **Chrome** → **Start All** to launch the NVIDIA Playground pool.
+stops the stack and keeps volumes. Set `GNVIPI_ROOT_PASSWORD` in `.env` before
+the first start: Compose refuses to start without it, so the built-in `gnvipi`
+root account is never seeded from a baked-in default. Open
+`http://127.0.0.1:8080/admin` (redirects to the dashboard at `/`) and sign in as
+`gnvipi` with that password. Add providers on the **Models** page, and use
+**Chrome** → **Start All** to launch the NVIDIA Playground pool.
 
 Expose it through Cloudflare Tunnel (the `tunnel` Compose profile runs a
 `cloudflared` sidecar sharing `serve`'s network namespace):
@@ -137,7 +138,7 @@ live in PostgreSQL instead.
 | `GNVIPI_DATABASE_URL` | PostgreSQL DSN. Unset → file mode (no accounts, no audit trail). |
 | `GNVIPI_MIGRATION_DATABASE_URL` | DDL role used by `serve migrate` / `-auto-migrate`. **Required when `GNVIPI_ENV=production`**; development falls back to `GNVIPI_DATABASE_URL`. |
 | `GNVIPI_ENV` | `development` (default) or `production`. `production` requires `GNVIPI_DATABASE_URL` and rejects `-auto-migrate`. |
-| `GNVIPI_ROOT_PASSWORD` / `GNVIPI_ROOT_EMAIL` | Seed the built-in `gnvipi` root account on first start. Without the password override the default `gnvipi` is forced to change at first sign-in. |
+| `GNVIPI_ROOT_PASSWORD` / `GNVIPI_ROOT_EMAIL` | Seed the built-in `gnvipi` root account on first start. **Required by `docker-compose.yml`**; Compose refuses to start when it is unset. Running the binary directly still falls back to the forced-change default. |
 | `GNVIPI_PUBLIC_URL` / `GNVIPI_DOMAIN` | Public base URL (`https://gateway.example.com`) shown in Admin Console API snippets; bare hosts default to `https`. |
 | `GNVIPI_TRUSTED_PROXIES` | Comma-separated IPs/CIDRs trusted for `X-Forwarded-For` / `X-Forwarded-Proto`. Compose defaults to `127.0.0.1/32,::1/128` for the tunnel sidecar. |
 | `GNVIPI_SMTP_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_FROM` | Outbound SMTP delivery for admin OTP notifications. Delivery is disabled when `GNVIPI_SMTP_HOST` is unset. |

@@ -52,11 +52,15 @@ Every database-mode start ensures the account `gnvipi` exists:
 - If `GNVIPI_ROOT_PASSWORD` is set, the account is created with that password
   and no forced change. That variable is the way to own the password from the
   environment.
-- Otherwise the account is created with the documented default password
-  `gnvipi` and `must_change_password`, so the first sign-in must choose a real
-  password before any other admin route answers. The startup log warns while
-  the default is still in use. The login policy refuses a password containing
-  the username, so only the seed can ever set that default.
+- `docker-compose.yml` requires `GNVIPI_ROOT_PASSWORD`; Compose interpolation
+  fails when it is unset, so a Compose deployment never seeds the built-in
+  account from a repository default.
+- When the binary is run directly without `GNVIPI_ROOT_PASSWORD`, the account
+  is created with the documented default password `gnvipi` and
+  `must_change_password`, so the first sign-in must choose a real password
+  before any other admin route answers. The startup log warns while the default
+  is still in use. The login policy refuses a password containing the username,
+  so only the seed can ever set that default.
 - An account named `gnvipi` that already exists with another role is promoted
   to root, keeping its password. An existing root row is never rewritten, so a
   password set in the console survives restarts.
@@ -348,7 +352,7 @@ header secrets are the raw token value.
 
 | Variable | Meaning |
 |---|---|
-| `GNVIPI_ROOT_PASSWORD` | Password for the built-in root account at first seed. Without it the account uses the default `gnvipi` and must change it at sign-in. |
+| `GNVIPI_ROOT_PASSWORD` | Password for the built-in root account at first seed. Required by `docker-compose.yml`. A directly run binary without it uses the default `gnvipi` and must change it at sign-in. |
 | `GNVIPI_MASTER_KEY` | Base64-encoded 32-byte key. Required in database mode. |
 | `GNVIPI_MASTER_KEY_VERSION` | Positive integer version; defaults to `1`. Encryption always uses this version. |
 | `GNVIPI_MASTER_KEY_PREVIOUS` | Comma-separated `version:base64` pairs accepted for decryption. |
