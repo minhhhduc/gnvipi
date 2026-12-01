@@ -50,7 +50,7 @@ const PATH_PAGES = Object.fromEntries(
 ) as Record<string, Page>;
 
 export function pageAllowed(page: Page, role: AdminRole): boolean {
-  return PAGE_ROLES[page].includes(role);
+  return Object.hasOwn(PAGE_ROLES, page) && PAGE_ROLES[page].includes(role);
 }
 
 /** The clean URL a page lives at. */
@@ -68,7 +68,7 @@ export function pageFromPath(pathname: string, role?: AdminRole): Page {
 /** Legacy ?page= links still resolve while their clean path is adopted. */
 export function pageFromUrl(search: string, role?: AdminRole): Page {
   const value = rawPageFromUrl(search);
-  const page = (value in PAGE_ROLES ? value : "stats") as Page;
+  const page = (Object.hasOwn(PAGE_ROLES, value) ? value : "stats") as Page;
   return role && !pageAllowed(page, role) ? "stats" : page;
 }
 
