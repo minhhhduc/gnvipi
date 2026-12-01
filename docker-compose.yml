@@ -87,8 +87,11 @@ services:
       # GNVIPI_ADMIN_TOKEN: ${GNVIPI_ADMIN_TOKEN:-}
 
   tunnel:
-    image: cloudflare/cloudflared:latest
+    # Pinned multi-arch index; update this digest deliberately.
+    image: cloudflare/cloudflared:latest@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
     profiles: ["tunnel"]
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
     network_mode: "service:serve"
     depends_on:
