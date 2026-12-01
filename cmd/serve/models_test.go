@@ -483,6 +483,42 @@ func TestBuildCatalogNamespacedLegacyPositions(t *testing.T) {
 	}
 }
 
+// TestBuildCatalogHidesNamespacedProviderModel proves the mask uses the same
+// caller-facing id the catalog advertises. A mask stored under the bare alias
+// stays supported for older files.
+func TestBuildCatalogHidesNamespacedProviderModel(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "models.json")
+	store, err := gatewayprovider.OpenStore(storePath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &modelPrefs{
+		path:          storePath,
+		providerStore: store,
+		hidden:        map[string]struct{}{"masked-provider/masked-alias": {}},
+		deleted:       map[string]struct{}{"masked-provider/deleted-alias": {}},
+	}
+	if err := store.Update(func(doc *gatewayprovider.Document) error {
+		doc.Providers = []gatewayprovider.Provider{{
+			ID: "masked-provider", Name: "Masked", BaseURL: "https://masked.example/v1",
+			Protocol: ir.ProtocolOpenAIChat, Enabled: true,
+			Models: []gatewayprovider.ModelMapping{
+				{Alias: "masked-alias", UpstreamModel: "upstream"},
+				{Alias: "deleted-alias", UpstreamModel: "upstream"},
+			},
+		}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, model := range buildCatalog(p, nil) {
+		if model.ID == "masked-provider/masked-alias" || model.ID == "masked-provider/deleted-alias" {
+			t.Fatalf("removed provider model %q is still advertised", model.ID)
+		}
+	}
+}
+
 func TestBuildCatalogHiddenUpstreamModel(t *testing.T) {
 	tempDir := t.TempDir()
 	storePath := filepath.Join(tempDir, "models.json")

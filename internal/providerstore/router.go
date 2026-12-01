@@ -215,28 +215,28 @@ func selectExactOnly(snapshot *Snapshot, userID, rawModel string, exactOnly bool
 		}
 	}
 	if list := snapshot.personalEx[userID][model]; len(list) > 0 {
-		if selections, err := pickExact(list, model, snapshot.isProtected, providerFilter); err != nil {
+		if selections, err := pickExact(snapshot, list, model, snapshot.isProtected, providerFilter); err != nil {
 			return nil, err
 		} else if len(selections) > 0 {
 			return selections, nil
 		}
 	}
 	if !exactOnly {
-		if selections, err := pickWildcard(snapshot.personalWc[userID], model, snapshot.isProtected, providerFilter); err != nil {
+		if selections, err := pickWildcard(snapshot, snapshot.personalWc[userID], model, snapshot.isProtected, providerFilter); err != nil {
 			return nil, err
 		} else if len(selections) > 0 {
 			return selections, nil
 		}
 	}
 	if list := snapshot.sharedEx[model]; len(list) > 0 {
-		if selections, err := pickExact(list, model, snapshot.isProtected, providerFilter); err != nil {
+		if selections, err := pickExact(snapshot, list, model, snapshot.isProtected, providerFilter); err != nil {
 			return nil, err
 		} else if len(selections) > 0 {
 			return selections, nil
 		}
 	}
 	if !exactOnly {
-		if selections, err := pickWildcard(snapshot.sharedWc, model, snapshot.isProtected, providerFilter); err != nil {
+		if selections, err := pickWildcard(snapshot, snapshot.sharedWc, model, snapshot.isProtected, providerFilter); err != nil {
 			return nil, err
 		} else if len(selections) > 0 {
 			return selections, nil
@@ -273,7 +273,7 @@ func selectSharedID(snapshot *Snapshot, userID, id string, entry *sharedID) ([]s
 	if state, ok := snapshot.modelState[entry.alias]; ok && (state.Hidden || state.Deleted) {
 		return nil, ErrModelHidden
 	}
-	selections, err := pickExact(entry.list, entry.alias, snapshot.isProtected, "")
+	selections, err := pickExact(snapshot, entry.list, entry.alias, snapshot.isProtected, "")
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +283,7 @@ func selectSharedID(snapshot *Snapshot, userID, id string, entry *sharedID) ([]s
 	return selections, nil
 }
 
-func pickExact(list []*candidate, model string, isProtected func(string) bool, providerID string) ([]selected, error) {
+func pickExact(snapshot *Snapshot, list []*candidate, model string, isProtected func(string) bool, providerID string) ([]selected, error) {
 	var out []selected
 	hidden := false
 	for _, c := range list {
@@ -293,7 +293,7 @@ func pickExact(list []*candidate, model string, isProtected func(string) bool, p
 		if isProtected != nil && isProtected(model) && !c.allowShadow {
 			continue
 		}
-		if c.hidden {
+		if c.hidden || snapshot.candidateBlocked(c) {
 			hidden = true
 			continue
 		}
@@ -308,7 +308,7 @@ func pickExact(list []*candidate, model string, isProtected func(string) bool, p
 	return nil, nil
 }
 
-func pickWildcard(list []*candidate, model string, isProtected func(string) bool, providerID string) ([]selected, error) {
+func pickWildcard(snapshot *Snapshot, list []*candidate, model string, isProtected func(string) bool, providerID string) ([]selected, error) {
 	var out []selected
 	bestPrefix := -1
 	hidden := false
@@ -323,7 +323,7 @@ func pickWildcard(list []*candidate, model string, isProtected func(string) bool
 		if isProtected != nil && isProtected(model) && !c.allowShadow {
 			continue
 		}
-		if c.hidden {
+		if c.hidden || snapshot.candidateBlocked(c) {
 			hidden = true
 			continue
 		}
@@ -449,7 +449,7 @@ func (s *Snapshot) eligibleCandidates(list []*candidate, model, providerID strin
 		if blocked && !c.allowShadow {
 			continue
 		}
-		if c.hidden {
+		if c.hidden || s.candidateBlocked(c) {
 			hidden = true
 			continue
 		}
