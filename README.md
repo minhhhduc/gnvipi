@@ -138,7 +138,7 @@ live in PostgreSQL instead.
 | `GNVIPI_DATABASE_URL` | PostgreSQL DSN. Unset → file mode (no accounts, no audit trail). |
 | `GNVIPI_MIGRATION_DATABASE_URL` | DDL role used by `serve migrate` / `-auto-migrate`. **Required when `GNVIPI_ENV=production`**; development falls back to `GNVIPI_DATABASE_URL`. |
 | `GNVIPI_ENV` | `development` (default) or `production`. `production` requires `GNVIPI_DATABASE_URL` and rejects `-auto-migrate`. |
-| `GNVIPI_ROOT_PASSWORD` / `GNVIPI_ROOT_EMAIL` | Seed the built-in `gnvipi` root account on first start. **Required by `docker-compose.yml`**; Compose refuses to start when it is unset. Running the binary directly still falls back to the forced-change default. |
+| `GNVIPI_ROOT_PASSWORD` / `GNVIPI_ROOT_EMAIL` | Seed the built-in `gnvipi` root account on first start. **Required on the first database-mode start**, including `docker-compose.yml`; startup fails when it is unset and no root account exists. An existing root account starts without it. |
 | `GNVIPI_PUBLIC_URL` / `GNVIPI_DOMAIN` | Public base URL (`https://gateway.example.com`) shown in Admin Console API snippets; bare hosts default to `https`. |
 | `GNVIPI_TRUSTED_PROXIES` | Comma-separated IPs/CIDRs trusted for `X-Forwarded-For` / `X-Forwarded-Proto`. Compose defaults to `127.0.0.1/32,::1/128` for the tunnel sidecar. |
 | `GNVIPI_SMTP_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_FROM` | Outbound SMTP delivery for admin OTP notifications. Delivery is disabled when `GNVIPI_SMTP_HOST` is unset. |
