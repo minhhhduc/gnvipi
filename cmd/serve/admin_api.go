@@ -23,6 +23,7 @@ import (
 	"github.com/minhhhduc/gnvipi/internal/gateway/routing"
 	"github.com/minhhhduc/gnvipi/internal/gateway/upstream"
 	"github.com/minhhhduc/gnvipi/internal/provider/nvidia"
+	"github.com/minhhhduc/gnvipi/internal/providerstore"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy"
 )
 
@@ -484,7 +485,7 @@ func handleAdminAPIDeleteProvider(c *gin.Context, p *modelPrefs) {
 	c.JSON(http.StatusOK, gin.H{"ok": true, "deleted": id})
 }
 
-func handleAdminAPITestProviderDirect(c *gin.Context, _ *modelPrefs) {
+func handleAdminAPITestProviderDirect(c *gin.Context, p *modelPrefs) {
 	var target gatewayprovider.Provider
 	if err := c.ShouldBindJSON(&target); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -502,6 +503,15 @@ func handleAdminAPITestProviderDirect(c *gin.Context, _ *modelPrefs) {
 	if err := target.Validate(); err != nil {
 		validationErrorResponse(c, err)
 		return
+	}
+	// Database-backed provider credentials are confined to the GNVIPI_KEY_*
+	// namespace. A caller-supplied definition must not read arbitrary process
+	// environment variables and send them to its own upstream.
+	if p != nil && p.catalogRead != nil && target.Auth.KeyEnv != "" {
+		if err := providerstore.ValidateKeyEnvName(target.Auth.KeyEnv); err != nil {
+			adminFieldError(c, http.StatusUnprocessableEntity, "auth.key_env", err.Error())
+			return
+		}
 	}
 	res := testProviderConnection(c.Request.Context(), &target)
 	c.JSON(http.StatusOK, res)
