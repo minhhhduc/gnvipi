@@ -1114,6 +1114,10 @@ func handleAdminProviderModelCreate(state *authState) gin.HandlerFunc {
 			}
 			return
 		}
+		if err := writeKeyAudit(ctx, tx, adminIdentityOf(c), "key.create", record.ID, record.OwnerID, record.ID, record.ProviderID, c.ClientIP(), keyAuditDetails(&record)); err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "write key audit failed")
+			return
+		}
 		if err := tx.Commit(ctx); err != nil {
 			adminAPIError(c, http.StatusInternalServerError, "internal_error", "commit model transaction failed")
 			return
@@ -1321,6 +1325,10 @@ func handleAdminProviderModelDelete(state *authState) gin.HandlerFunc {
 					return
 				}
 				if remaining == 0 {
+					if err := writeKeyAudit(ctx, tx, identity, "key.delete", rec.ID, rec.OwnerID, rec.ID, rec.ProviderID, c.ClientIP(), keyAuditDetails(rec)); err != nil {
+						adminAPIError(c, http.StatusInternalServerError, "internal_error", "write key audit failed")
+						return
+					}
 					if err := providerstore.DeleteProviderKey(ctx, tx, providerID, rec.ID); err != nil {
 						adminKeyStoreError(c, err)
 						return
@@ -1364,6 +1372,10 @@ func handleAdminProviderModelDelete(state *authState) gin.HandlerFunc {
 			return
 		}
 		if remaining == 0 {
+			if err := writeKeyAudit(ctx, tx, identity, "key.delete", record.ID, record.OwnerID, record.ID, record.ProviderID, c.ClientIP(), keyAuditDetails(&record)); err != nil {
+				adminAPIError(c, http.StatusInternalServerError, "internal_error", "write key audit failed")
+				return
+			}
 			if err := providerstore.DeleteProviderKey(ctx, tx, providerID, record.ID); err != nil {
 				adminKeyStoreError(c, err)
 				return

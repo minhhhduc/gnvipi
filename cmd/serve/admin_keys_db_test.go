@@ -121,6 +121,27 @@ func assertFieldError(t *testing.T, body map[string]any, want string) {
 	t.Fatalf("field_errors = %v, want %q (body %v)", fieldErrorFields(body), want, body)
 }
 
+func keyAuditActions(t *testing.T, h *dbAdminHarness, keyID string) []string {
+	t.Helper()
+	rows, err := h.pool.Query(t.Context(), `SELECT action FROM audit_log WHERE key_id = $1::uuid ORDER BY id`, keyID)
+	if err != nil {
+		t.Fatalf("read key audit rows: %v", err)
+	}
+	defer rows.Close()
+	var actions []string
+	for rows.Next() {
+		var action string
+		if err := rows.Scan(&action); err != nil {
+			t.Fatalf("scan key audit action: %v", err)
+		}
+		actions = append(actions, action)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read key audit rows: %v", err)
+	}
+	return actions
+}
+
 func storedKeySecret(t *testing.T, h *dbAdminHarness, keyID string) (enc, nonce []byte, last4 string) {
 	t.Helper()
 	if err := h.pool.QueryRow(t.Context(), `
@@ -670,6 +691,9 @@ func TestDBAdminProviderModels_CreateOwnsKey(t *testing.T) {
 	if model["alias"] != "m/1" || model["upstream_model"] != "up" {
 		t.Fatalf("created model = %v, want the requested alias/upstream", model)
 	}
+	if actions := keyAuditActions(t, h, keyID); len(actions) != 1 || actions[0] != "key.create" {
+		t.Fatalf("model create audit = %v, want [key.create]", actions)
+	}
 
 	res = makeRequest(t, h.engine, http.MethodGet, keysPath(""), nil, user.headers)
 	keys, _ := decodeBody(t, res)["keys"].([]any)
@@ -688,6 +712,10 @@ func TestDBAdminProviderModels_CreateOwnsKey(t *testing.T) {
 	res = makeRequest(t, h.engine, http.MethodGet, keysPath(""), nil, user.headers)
 	if keys, _ := decodeBody(t, res)["keys"].([]any); len(keys) != 0 {
 		t.Fatalf("keys after model delete = %v, want the model's key removed", keys)
+	}
+	if actions := keyAuditActions(t, h, keyID); len(actions) != 2 ||
+		actions[0] != "key.create" || actions[1] != "key.delete" {
+		t.Fatalf("model delete audit = %v, want [key.create key.delete]", actions)
 	}
 
 	// A provider that needs no credential creates an auth-none key.
@@ -725,6 +753,8 @@ func TestDBAdminProviderModels_MultiKeyModel(t *testing.T) {
 	if first["key_id"] == second["key_id"] {
 		t.Fatalf("two keys of one model share id %v", first["key_id"])
 	}
+	firstID, _ := first["key_id"].(string)
+	secondID, _ := second["key_id"].(string)
 
 	rows := func() []any {
 		t.Helper()
@@ -760,6 +790,10 @@ func TestDBAdminProviderModels_MultiKeyModel(t *testing.T) {
 	if got := rows(); len(got) != 1 {
 		t.Fatalf("rows after removing one key = %v, want one", got)
 	}
+	if actions := keyAuditActions(t, h, secondID); len(actions) != 2 ||
+		actions[0] != "key.create" || actions[1] != "key.delete" {
+		t.Fatalf("detached key audit = %v, want [key.create key.delete]", actions)
+	}
 
 	// Removing the model removes every remaining key.
 	res = makeRequest(t, h.engine, http.MethodDelete, modelsPath, gin.H{
@@ -774,6 +808,10 @@ func TestDBAdminProviderModels_MultiKeyModel(t *testing.T) {
 	res = makeRequest(t, h.engine, http.MethodGet, keysPath(""), nil, user.headers)
 	if keys, _ := decodeBody(t, res)["keys"].([]any); len(keys) != 0 {
 		t.Fatalf("keys after removing the model = %v, want none", keys)
+	}
+	if actions := keyAuditActions(t, h, firstID); len(actions) != 2 ||
+		actions[0] != "key.create" || actions[1] != "key.delete" {
+		t.Fatalf("aggregate model delete audit = %v, want [key.create key.delete]", actions)
 	}
 }
 
