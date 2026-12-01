@@ -117,6 +117,16 @@ func legacyAuth(key KeyRow, opts LegacyViewOptions) provider.Auth {
 }
 
 func legacyModels(rows []KeyModelRow, visibleKeys map[string]bool) []provider.ModelMapping {
+	// Routing tries every personal tier before any shared tier, so a personal
+	// row owns its alias even when a shared row sorts first. Mirror that here:
+	// the provider view must not expose a shared mapping that the caller cannot
+	// actually select through its alias.
+	personal := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if visibleKeys[row.KeyID] && row.OwnerID != "" {
+			personal[row.Alias] = true
+		}
+	}
 	sorted := append([]KeyModelRow(nil), rows...)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		if sorted[i].LegacyPosition != sorted[j].LegacyPosition {
@@ -136,7 +146,7 @@ func legacyModels(rows []KeyModelRow, visibleKeys map[string]bool) []provider.Mo
 	seen := make(map[string]bool, len(sorted))
 	out := make([]provider.ModelMapping, 0, len(sorted))
 	for _, row := range sorted {
-		if !visibleKeys[row.KeyID] || seen[row.Alias] {
+		if !visibleKeys[row.KeyID] || (row.OwnerID == "" && personal[row.Alias]) || seen[row.Alias] {
 			continue
 		}
 		seen[row.Alias] = true
