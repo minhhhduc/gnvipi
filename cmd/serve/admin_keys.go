@@ -1442,6 +1442,10 @@ func handleAdminKeyShare(state *authState) gin.HandlerFunc {
 			}
 			return
 		}
+		if err := writeKeyAudit(ctx, tx, identity, "key.delete", record.ID, record.OwnerID, record.ID, record.ProviderID, c.ClientIP(), keyAuditDetails(&record)); err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "write key audit failed")
+			return
+		}
 		action := "key.share"
 		if !body.Shared {
 			action = "key.unshare"

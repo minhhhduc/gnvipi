@@ -841,6 +841,9 @@ func TestDBAdminKeys_ShareToggle(t *testing.T) {
 		t.Fatalf("shared key = %v, want an ownerless key keeping the credential", shared)
 	}
 	sharedID, _ := shared["id"].(string)
+	if actions := keyAuditActions(t, h, keyID); len(actions) == 0 || actions[len(actions)-1] != "key.delete" {
+		t.Fatalf("share audit on original key = %v, want trailing key.delete", actions)
+	}
 
 	res = makeRequest(t, h.engine, http.MethodGet, modelsPath, nil, bearer(h.token))
 	rows, _ := decodeBody(t, res)["models"].([]any)
@@ -854,6 +857,9 @@ func TestDBAdminKeys_ShareToggle(t *testing.T) {
 	}
 	if owner := decodeBody(t, res)["owner_id"]; owner != h.superuser.ID {
 		t.Fatalf("unshared owner = %v, want %s", owner, h.superuser.ID)
+	}
+	if actions := keyAuditActions(t, h, sharedID); len(actions) == 0 || actions[len(actions)-1] != "key.delete" {
+		t.Fatalf("unshare audit on shared key = %v, want trailing key.delete", actions)
 	}
 
 	user := prepareKeyActor(t, h, "share-user", auth.RoleUser)
