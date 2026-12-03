@@ -322,6 +322,8 @@ func encodeMessage(message *ir.Message) ([]chatMessage, error) {
 			return nil, fmt.Errorf("tool message requires at least one tool result")
 		}
 		out := make([]chatMessage, 0, len(message.Content))
+		var rescued []ir.Block
+		var rescuedCalls []string
 		for _, block := range message.Content {
 			if block.Type != ir.BlockToolResult || block.ToolResult == nil {
 				return nil, fmt.Errorf("tool message content must be tool results")
@@ -330,7 +332,7 @@ func encodeMessage(message *ir.Message) ([]chatMessage, error) {
 			if result.ToolUseID == "" {
 				return nil, fmt.Errorf("tool result requires a tool call ID")
 			}
-			content, err := encodeVisibleContent(result.Content, false)
+			content, images, err := encodeToolResultContent(result.Content)
 			if err != nil {
 				return nil, err
 			}
@@ -342,11 +344,68 @@ func encodeMessage(message *ir.Message) ([]chatMessage, error) {
 				Content:    content,
 				ToolCallID: result.ToolUseID,
 			})
+			if len(images) > 0 {
+				rescued = append(rescued, images...)
+				rescuedCalls = append(rescuedCalls, result.ToolUseID)
+			}
+		}
+		if len(rescued) > 0 {
+			// OpenAI Chat accepts image parts only in a user message, so the
+			// images a tool returned follow its tool messages, named with the
+			// call they came from, instead of failing the whole request.
+			note := ir.NewTextBlock(fmt.Sprintf("Images returned by tool call(s) %s:", strings.Join(rescuedCalls, ", ")))
+			content, err := encodeVisibleContent(append([]ir.Block{note}, rescued...), true)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, chatMessage{Role: string(ir.RoleUser), Content: content})
 		}
 		return out, nil
 	default:
 		return nil, fmt.Errorf("role %q is unsupported", message.Role)
 	}
+}
+
+// encodeToolResultContent encodes one tool result. Chat tool messages carry
+// text only, so images are extracted here and returned to the caller, which
+// re-delivers them in a user message. A marker keeps each image's place and
+// media type visible in the tool text.
+func encodeToolResultContent(blocks []ir.Block) (any, []ir.Block, error) {
+	hasImage := false
+	for _, block := range blocks {
+		if block.Type == ir.BlockImage {
+			hasImage = true
+			break
+		}
+	}
+	if !hasImage {
+		content, err := encodeVisibleContent(blocks, false)
+		return content, nil, err
+	}
+	var text strings.Builder
+	images := make([]ir.Block, 0, len(blocks))
+	for _, block := range blocks {
+		switch block.Type {
+		case ir.BlockText:
+			if text.Len() > 0 {
+				text.WriteString("\n")
+			}
+			text.WriteString(block.Text)
+		case ir.BlockImage:
+			if text.Len() > 0 {
+				text.WriteString("\n")
+			}
+			mediaType := "image"
+			if block.Image != nil && block.Image.MediaType != "" {
+				mediaType = block.Image.MediaType
+			}
+			text.WriteString("[image: " + mediaType + "]")
+			images = append(images, block)
+		default:
+			return nil, nil, fmt.Errorf("block type %q is not visible content", block.Type)
+		}
+	}
+	return text.String(), images, nil
 }
 
 func encodeVisibleContent(blocks []ir.Block, allowImages bool) (any, error) {

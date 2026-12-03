@@ -796,3 +796,109 @@ func TestParseResponseSkipsEmptyReasoning(t *testing.T) {
 		t.Fatalf("content = %+v", parsed.Content)
 	}
 }
+
+func TestBuildRequestRescuesImagesFromToolResults(t *testing.T) {
+	out := openaichat.New()
+	req := &ir.Request{
+		Model: "test-model",
+		Messages: []ir.Message{
+			ir.NewMessage(ir.RoleUser, ir.NewTextBlock("look at the screenshot")),
+			ir.NewMessage(ir.RoleAssistant, ir.NewToolUseBlock("call_img", "read_file", []byte(`{"path":"1.png"}`))),
+			ir.NewMessage(ir.RoleTool, ir.NewToolResultBlock("call_img", []ir.Block{
+				ir.NewTextBlock("screenshot attached"),
+				ir.NewImageBlockBase64("image/png", "iVBORw0KGgo="),
+			}, false)),
+		},
+	}
+	httpReq, err := out.BuildRequest(t.Context(), req, adapter.Target{BaseURL: "https://api.openai.com/v1", Model: "gpt-4o"})
+	if err != nil {
+		t.Fatalf("BuildRequest failed: %v", err)
+	}
+	bodyBytes, readErr := io.ReadAll(httpReq.Body)
+	if closeErr := httpReq.Body.Close(); readErr == nil {
+		readErr = closeErr
+	}
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+
+	var wire struct {
+		Messages []struct {
+			Role       string          `json:"role"`
+			Content    json.RawMessage `json:"content"`
+			ToolCallID string          `json:"tool_call_id"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(bodyBytes, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if len(wire.Messages) != 4 {
+		t.Fatalf("expected user, assistant, tool and rescued user messages; got %d: %s", len(wire.Messages), bodyBytes)
+	}
+
+	var toolText string
+	if err := json.Unmarshal(wire.Messages[2].Content, &toolText); err != nil {
+		t.Fatalf("tool content is not a string: %s", wire.Messages[2].Content)
+	}
+	if wire.Messages[2].Role != "tool" || wire.Messages[2].ToolCallID != "call_img" {
+		t.Fatalf("tool message mismatch: %+v", wire.Messages[2])
+	}
+	if !strings.Contains(toolText, "screenshot attached") || !strings.Contains(toolText, "[image: image/png]") {
+		t.Fatalf("tool text keeps neither the text nor the image marker: %q", toolText)
+	}
+
+	if wire.Messages[3].Role != string(ir.RoleUser) {
+		t.Fatalf("rescued image must follow in a user message, got %q", wire.Messages[3].Role)
+	}
+	var parts []struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		ImageURL *struct {
+			URL string `json:"url"`
+		} `json:"image_url"`
+	}
+	if err := json.Unmarshal(wire.Messages[3].Content, &parts); err != nil {
+		t.Fatalf("rescued content is not a part list: %s", wire.Messages[3].Content)
+	}
+	if len(parts) != 2 || parts[0].Type != "text" || !strings.Contains(parts[0].Text, "call_img") {
+		t.Fatalf("rescued parts missing the call note: %s", wire.Messages[3].Content)
+	}
+	if parts[1].Type != "image_url" || parts[1].ImageURL == nil || parts[1].ImageURL.URL != "data:image/png;base64,iVBORw0KGgo=" {
+		t.Fatalf("rescued image mismatch: %s", wire.Messages[3].Content)
+	}
+}
+
+func TestBuildRequestKeepsTextOnlyToolResultUnchanged(t *testing.T) {
+	out := openaichat.New()
+	req := &ir.Request{
+		Model: "test-model",
+		Messages: []ir.Message{
+			ir.NewMessage(ir.RoleUser, ir.NewTextBlock("run")),
+			ir.NewMessage(ir.RoleAssistant, ir.NewToolUseBlock("call_1", "get", []byte(`{}`))),
+			ir.NewMessage(ir.RoleTool, ir.NewToolResultBlock("call_1", []ir.Block{ir.NewTextBlock("done")}, false)),
+		},
+	}
+	httpReq, err := out.BuildRequest(t.Context(), req, adapter.Target{BaseURL: "https://api.openai.com/v1", Model: "gpt-4o"})
+	if err != nil {
+		t.Fatalf("BuildRequest failed: %v", err)
+	}
+	bodyBytes, readErr := io.ReadAll(httpReq.Body)
+	if closeErr := httpReq.Body.Close(); readErr == nil {
+		readErr = closeErr
+	}
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	var wire struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(bodyBytes, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if len(wire.Messages) != 3 || wire.Messages[2].Role != "tool" || wire.Messages[2].Content != "done" {
+		t.Fatalf("text-only tool result changed: %s", bodyBytes)
+	}
+}
