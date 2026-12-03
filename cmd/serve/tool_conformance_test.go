@@ -409,8 +409,9 @@ func TestTool_ImageResultRoundTrip(t *testing.T) {
 		}
 	})
 
-	t.Run("Anthropic_to_OpenAIChat_RejectsImageResult", func(t *testing.T) {
-		// OpenAI Chat upstream cannot accept images in tool messages; gateway rejects with 400
+	t.Run("Anthropic_to_OpenAIChat_RescuesImageResult", func(t *testing.T) {
+		// OpenAI Chat cannot carry images in a tool message; the gateway keeps
+		// the tool text and re-delivers the image in a following user message.
 		turn1Calls := []parsedToolCall{
 			{ID: "call_snap_3", Name: "take_screenshot", Arguments: `{}`},
 		}
@@ -418,7 +419,7 @@ func TestTool_ImageResultRoundTrip(t *testing.T) {
 			{ToolUseID: "call_snap_3", ImageB64: pixelB64},
 		}
 
-		server := createMockUpstreamServer(t, ir.ProtocolOpenAIChat, turn1Calls, false, results, "")
+		server := createMockUpstreamServer(t, ir.ProtocolOpenAIChat, turn1Calls, false, results, "thank you")
 		defer server.Close()
 
 		engine := setupConformanceGateway(t, []customProvider{
@@ -432,8 +433,8 @@ func TestTool_ImageResultRoundTrip(t *testing.T) {
 		rec2 := httptest.NewRecorder()
 		engine.ServeHTTP(rec2, httptest.NewRequestWithContext(context.Background(), http.MethodPost, path2, bytes.NewReader(body2)))
 
-		if rec2.Code != http.StatusBadRequest {
-			t.Fatalf("expected 400 Bad Request for OpenAI Chat image tool result, got %d, body: %s", rec2.Code, rec2.Body.String())
+		if rec2.Code != http.StatusOK {
+			t.Fatalf("expected 200 after rescuing the image, got %d, body: %s", rec2.Code, rec2.Body.String())
 		}
 	})
 }
