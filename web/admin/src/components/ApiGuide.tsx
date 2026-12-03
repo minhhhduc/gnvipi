@@ -55,12 +55,12 @@ export function ModelApiGuide({ model }: { model: string }) {
   const alias = model.trim() || "automode";
   return (
     <div class="space-y-3">
-      <div class="grid grid-cols-3 gap-1 rounded-xl border border-line bg-panel2 p-1">
+      <div class="flex flex-wrap gap-1 rounded-xl border border-line bg-panel2 p-1">
         {PROTOCOLS.map(([key, label]) => (
           <button
             key={key}
             type="button"
-            class={`rounded-lg px-2 py-1.5 text-xs font-medium ${
+            class={`min-w-[6.5rem] flex-1 rounded-lg px-2 py-1.5 text-xs font-medium ${
               protocol === key ? "bg-panel font-semibold text-fg shadow-sm" : "text-dim"
             }`}
             onClick={() => setProtocol(key)}

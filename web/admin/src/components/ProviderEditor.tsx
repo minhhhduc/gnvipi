@@ -359,7 +359,7 @@ export function ProviderEditor({
           </Section>
 
           <Section title="Advanced">
-            <div class="grid grid-cols-3 gap-2">
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <Field label="Connect (s)">
                 <input class="input" value={f.connect} onInput={(e) => patch({ connect: (e.target as HTMLInputElement).value })} />
               </Field>

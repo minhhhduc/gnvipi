@@ -112,7 +112,8 @@ export function UsersView({ user }: { user: AdminUser }) {
         ) : users.length === 0 ? (
           <Empty title="No accounts" body="Create the first account with New user." />
         ) : (
-          <table class="table">
+          <div class="overflow-x-auto">
+            <table class="table min-w-[36rem]">
             <thead>
               <tr>
                 <th>User</th>
@@ -182,6 +183,7 @@ export function UsersView({ user }: { user: AdminUser }) {
               })}
             </tbody>
           </table>
+          </div>
         )}
         <Pager
           from={window.from}
