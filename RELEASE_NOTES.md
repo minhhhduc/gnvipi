@@ -7,6 +7,14 @@ This release marks the evolution of `gnvipi` from a specialized NVIDIA Playgroun
 ---
 ## Fixes
 
+- **Access-log failure detail (#484):** A failed request now carries its
+  normalized `error_kind`, the upstream `upstream_status` and a scrubbed,
+  bounded `error_message` next to `error`, so a hung upstream, an upstream
+  rejection and a gateway fault are distinguishable from the access line alone.
+- **Client aborts (#483):** A cancelled inbound context completes the request
+  with `client_canceled` and no longer increments the error counters; a
+  handler-supplied `context.Canceled` without a cancelled inbound context still
+  counts as an error.
 - **Responses to Chat histories (#454):** Keep mid-turn instructions in place and
   attach delayed tool results to their owning calls. Normalize parameterless
   `function_call` arguments, carry structured tool output as text, and filter

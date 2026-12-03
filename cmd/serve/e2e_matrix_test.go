@@ -971,8 +971,10 @@ func TestE2EMatrix_ContextCancellation(t *testing.T) {
 			for time.Now().Before(deadline) {
 				afterStats := getE2EModelStats(tm.model)
 				if afterStats.Requests-beforeStats.Requests >= 1 {
-					if afterStats.Errors-beforeStats.Errors < 1 {
-						t.Fatalf("expected cancellation recorded as error in stats")
+					// A client abort is recorded once, but it is not a gateway
+					// error: the caller went away before a response could exist.
+					if afterStats.Errors-beforeStats.Errors != 0 {
+						t.Fatalf("client cancellation was counted as an error in stats")
 					}
 					return
 				}
