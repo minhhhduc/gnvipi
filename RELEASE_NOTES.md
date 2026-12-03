@@ -59,14 +59,6 @@ This release marks the evolution of `gnvipi` from a specialized NVIDIA Playgroun
   folded to fit OpenAI's 64-character `user` limit.
 
 
-## Backend port
-
-- **Rust backend (#498):** `cf-rust/` starts the Rust-only backend for
-  Cloudflare Workers: API-key auth, model routing and a streaming
-  OpenAI-Chat pass-through, configured entirely through Worker vars/secrets.
-  The frontend and the Go server stay unchanged while the remaining surfaces
-  are ported.
-
 ## Highlights & Key Capabilities
 
 - **Universal Translation Matrix:** Full bidirectional translation across all 3 primary LLM wire protocols: **OpenAI Chat Completions**, **Anthropic Messages**, and **OpenAI Responses** (9 protocol combinations in both non-streaming JSON and Server-Sent Events streaming).
