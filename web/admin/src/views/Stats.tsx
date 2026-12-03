@@ -5,7 +5,6 @@ import { avg, fmtCompact, fmtInt, fmtMs, fmtPercent, minuteLabel, p95, uptime } 
 import { modelSetKey, seriesValues, topModelNames, ttfbValues } from "../lib/chart";
 import type { RequestEvent, Stats as StatsData } from "../lib/types";
 import { Card, CardHead, PageHeader } from "../components/ui";
-import { HealthPill } from "../components/Shell";
 import { LineChart } from "../components/Chart";
 
 const NO_EVENTS: RequestEvent[] = [];
@@ -77,7 +76,7 @@ export function StatsView() {
   return (
     <>
       <PageHeader title="Dashboard" sub="Live traffic across every upstream API">
-        <HealthPill />
+        
         <span class="text-xs text-dim">
           {statsUpdated ? `Updated ${Math.max(0, Math.round((now - statsUpdated) / 1000))}s ago` : "Waiting for data"} ·{" "}
           {pollingPaused ? "auto-refresh paused" : "auto-refresh 2s"}

@@ -4,7 +4,6 @@ import { useUi } from "../components/ui";
 import type { ChromeInfo, ChromeStatus } from "../lib/types";
 import { formatLastOk } from "../lib/helpers";
 import { Card, CardHead, Dialog, Empty, PageHeader } from "../components/ui";
-import { HealthPill } from "../components/Shell";
 
 // The 5s poll, the post-action refresh and an unmount all read the same
 // endpoint; only the newest, still-attached read may write status, otherwise a
@@ -76,7 +75,7 @@ export function ChromesView() {
   return (
     <>
       <PageHeader title="Chrome" sub="Captcha browser pool — start on demand, kill to free RAM">
-        <HealthPill />
+        
         <span class={`pill ${running ? "pill-ok" : "pill-mute"}`}>● {status?.state || "unknown"}</span>
         <span class="text-xs text-dim">auto-refresh 5s</span>
       </PageHeader>

@@ -150,7 +150,15 @@ func adminTestDDL(schema string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return base + "\n" + string(superuserRole) + "\n" + string(guardRootPromotion) + "\n" + string(catalogInvalidation) + "\n" + string(maintGrants) + "\n" + string(tokenRevealCipher), nil
+	sharedKeyCredentials, err := migrations.FS.ReadFile("0012_shared_key_credentials.up.sql")
+	if err != nil {
+		return "", err
+	}
+	keyModelAliases, err := migrations.FS.ReadFile("0013_key_models_key_alias.up.sql")
+	if err != nil {
+		return "", err
+	}
+	return base + "\n" + string(superuserRole) + "\n" + string(guardRootPromotion) + "\n" + string(catalogInvalidation) + "\n" + string(maintGrants) + "\n" + string(tokenRevealCipher) + "\n" + string(sharedKeyCredentials) + "\n" + string(keyModelAliases), nil
 }
 
 // newAdminTestPool installs the production schema into a throwaway schema, so

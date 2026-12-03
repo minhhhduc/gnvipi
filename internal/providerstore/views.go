@@ -65,7 +65,7 @@ func newAccountView(version int64, snapshot *Snapshot, userID string, previous *
 	for _, model := range snapshot.AvailableModels(userID, false) {
 		entry := VisibleModel{Alias: model.Alias, ProviderID: model.ProviderID, UpstreamModel: model.UpstreamModel}
 		if model.OwnerID == "" {
-			view.sharedExact[model.Alias] = entry
+			view.sharedExact[model.PublicID] = entry
 		} else {
 			view.personalExact[model.Alias] = entry
 		}
@@ -84,7 +84,7 @@ func newAccountView(version int64, snapshot *Snapshot, userID string, previous *
 func (s *Snapshot) visibleWildcards(candidates []*candidate) []VisibleModel {
 	out := make([]VisibleModel, 0, len(candidates))
 	for _, c := range candidates {
-		if c.hidden || c.credential != nil {
+		if c.hidden || c.credential != nil || s.candidateBlocked(c) {
 			continue
 		}
 		out = append(out, VisibleModel{

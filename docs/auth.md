@@ -15,13 +15,23 @@ Operational steps for PostgreSQL itself are in
   created with that user as owner.
 - A **provider** is global configuration. Its keys are rows in `provider_keys`,
   not fields on the provider.
-- A **personal key** has `owner_id` set. Only that user may route through it.
-- A **shared key** has `owner_id` NULL. Shared keys must use `auth_scheme =
-  none`, so a shared key never carries another user's credential. Only a
-  superuser may create one.
+- A **personal key** has `owner_id` set. Only that user may read or change it;
+  no other account, superuser and root included, reaches it.
+- A **shared key** has `owner_id` NULL. Only a superuser may create and manage
+  one, and every account may route through it. It may carry its own credential,
+  so the operator who shares it supplies something that reaches the provider;
+  callers never see that credential.
+- An account creates and manages only its own keys. A key cannot be created on
+  another account's behalf.
 - Routing never reads another user's key. If an alias exists but the caller has
   no usable key, the request returns 403; an unknown alias returns 404; an
   unresolvable credential returns 503.
+- The Models page is account-scoped: every account, superuser included, sees
+  only its own keys plus shared keys, so one account's aliases and credential
+  never appear in another account's provider view. The console manages the
+  hierarchy provider → model → key: a provider holds models, and a model holds
+  one or more keys. A model's keys are candidates for the same alias, so a
+  second key adds a fallback credential rather than a second model.
 - Deleting a user cascades their sessions and tokens and deletes their personal
   keys, with an audit entry. Shared keys are unaffected.
 - The last active superuser cannot be deleted, disabled or demoted. A database
@@ -42,11 +52,11 @@ Every database-mode start ensures the account `gnvipi` exists:
 - If `GNVIPI_ROOT_PASSWORD` is set, the account is created with that password
   and no forced change. That variable is the way to own the password from the
   environment.
-- Otherwise the account is created with the documented default password
-  `gnvipi` and `must_change_password`, so the first sign-in must choose a real
-  password before any other admin route answers. The startup log warns while
-  the default is still in use. The login policy refuses a password containing
-  the username, so only the seed can ever set that default.
+- `GNVIPI_ROOT_PASSWORD` is required when the account is first seeded,
+  including `docker-compose.yml`; startup fails when it is unset and no root
+  account exists. There is no repository default password.
+- Once the root account exists, later starts do not need the variable; the
+  stored password is never rewritten.
 - An account named `gnvipi` that already exists with another role is promoted
   to root, keeping its password. An existing root row is never rewritten, so a
   password set in the console survives restarts.
@@ -64,44 +74,45 @@ order:
 
 1. Personal exact alias.
 2. Personal wildcard alias, longest prefix first.
-3. Shared `none` exact alias.
-4. Shared `none` wildcard alias.
+3. Shared exact alias.
+4. Shared wildcard alias, longest prefix first.
 
 Ties use the key's configured position, then provider ID and key ID. Disabled
 providers and keys are excluded. Fallback expansion stops at 8 candidates;
 fallbacks resolve with the same user, so a fallback can never cross into another
 account's key.
 
-### Shared key model ids
+### Shared key model names
 
-A shared key belongs to the operator, so its mappings are not the caller's
-configuration to read. A caller selects a shared exact mapping by an id derived
-from the provider and the alias:
+A shared key belongs to the operator. Its mappings are not the caller's
+configuration to read, but the caller addresses them by a readable name:
 
 ```
-id = base32(sha256(provider_id + NUL + alias))[0:26], lowercase
+shared/{provider_id}/{alias}
 ```
 
-The console (provider view and playground picker) shows that id in place of the
-alias and omits the upstream model and the fallbacks; a request naming the id
-routes to the shared mapping, and the id, not the alias, is echoed back in
-`model` and in stats. Personal mappings keep their alias: their owner supplies
-the credential, so nothing there is the operator's to hide. Alias uniqueness
-stays per provider, and the provider ID is part of the derivation, so the same
-alias on two providers yields two different ids.
+The console (provider view and playground picker) shows that name and omits the
+upstream model and the fallbacks; a request naming it routes to the shared
+mapping, and the name is echoed back in `model` and in stats. Personal and
+imported mappings keep their alias and are addressed as `{provider_id}/{alias}`.
+The operator's upstream model and credential stay hidden. A personal alias is
+unique per key, so two of one account's keys may carry the same alias; shared
+keys keep one alias per provider so a shared name never names two mappings. The
+provider ID is part of the name, so the same alias on two providers yields two
+different names.
 
-The id is stable across restarts and instances because it is derived, never
+The name is stable across restarts and instances because it is derived, never
 stored. Consequences:
 
-- A caller can address a shared mapping without the operator's alias being
-  advertised, and the alias is not returned by any console or inference response.
+- A caller can address and list a shared mapping by its readable name; the
+  upstream model and credential are never returned.
 - A shared mapping hidden behind `hidden`, a `model_state` hide, or a retired
-  mapping returns 404 by id exactly as it does by alias.
-- Once the account has a personal mapping for the same alias, the shared id
-  stops resolving: personal precedence is the same rule for ids and aliases.
-- Wildcard patterns (`vendor/*`) stay patterns, not ids: a pattern has no single
-  upstream model to derive an id from, so only exact shared mappings are
-  addressed this way.
+  mapping returns 404 by name exactly as it does by alias.
+- Once the account has a personal mapping for the same alias, the shared name
+  stops resolving: personal precedence is the same rule for names and aliases.
+- Wildcard patterns (`vendor/*`) stay patterns, not names: a pattern has no
+  single upstream model to derive a name from, so only exact shared mappings
+  are addressed this way.
 
 ## Roles
 
@@ -116,11 +127,10 @@ lists what superuser, admin and user reach.
 | Own sessions, password, gateway tokens | yes | yes | yes |
 | See own user record; reset own password | yes | yes | yes |
 | List provider metadata | yes | yes | yes |
-| List provider keys | all | all | own only |
-| Create/update/delete own personal keys | yes | yes | yes |
-| Create keys for another user | yes | no | no |
-| Create shared `none` keys | yes | no | no |
-| Write `key_ref` keys | yes | own keys | no |
+| List provider keys | own + shared | own only | own only |
+| Create/update/delete own keys | yes | yes | yes |
+| Create shared keys | yes | no | no |
+| Write new `key_ref` keys | no | no | no |
 | Create/update/delete providers | yes | yes | no |
 | Models and stats | yes | yes | yes |
 | Own automode/cycle settings | yes | yes | yes |
@@ -135,10 +145,11 @@ Notes:
 - Every signed-in role polls stats after any mandatory password change. User
   accounts see only their own request events on Dashboard and Usage log,
   including historical frames; global model and traffic aggregates stay hidden.
-- An admin can read every provider key's metadata but cannot read a secret. On a
-  key owned by someone else, or a shared key, an admin may only disable it; the
-  name, scheme, credential and deletion stay with the owner or the key's user.
-- Shared keys are created and fully managed by a superuser. No user owns them.
+- An admin can read the metadata of its own keys, plus shared-key metadata
+  projected into a legacy provider view. The key-management API admits admins
+  only to their own rows. Key rows are strictly owner-scoped: no account, root
+  included, may read, change, disable, test, reveal or delete another owner's
+  key. Shared keys are created and fully managed by superuser-level roles.
 - A user may not hold an admin token. Admin tokens require a `read` or `write`
   scope and an expiry; gateway tokens have no scope and may be non-expiring.
 - `must_change_password` blocks every admin API route except login, logout,
@@ -282,8 +293,8 @@ so their requests return 503.
 
 ## Provider secrets
 
-Provider credentials are write-only. The admin API returns metadata, never the
-secret:
+Normal key responses contain metadata, never plaintext. A caller with full
+reach can reveal a stored secret only through the OTP-verified reveal flow:
 
 | Field | Meaning |
 |---|---|
@@ -294,7 +305,10 @@ Stored secrets are encrypted with AES-256-GCM before insertion. The 12-byte
 nonce, ciphertext and key version are separate columns. The additional
 authenticated data binds the key ID, owner scope, auth scheme and key version,
 so moving a ciphertext to another key, owner, scheme or version does not
-decrypt. There is no plaintext secret column and no read-back endpoint.
+decrypt. There is no plaintext secret column. Reveal requires a fresh,
+single-use six-digit code sent to the key owner's email; shared keys send it to
+the requesting superuser. Codes expire after five minutes and five failed
+attempts.
 
 ### Credential sources
 
@@ -334,7 +348,7 @@ header secrets are the raw token value.
 
 | Variable | Meaning |
 |---|---|
-| `GNVIPI_ROOT_PASSWORD` | Password for the built-in root account at first seed. Without it the account uses the default `gnvipi` and must change it at sign-in. |
+| `GNVIPI_ROOT_PASSWORD` | Password for the built-in root account at first seed. Required when no root account exists, including in `docker-compose.yml`. |
 | `GNVIPI_MASTER_KEY` | Base64-encoded 32-byte key. Required in database mode. |
 | `GNVIPI_MASTER_KEY_VERSION` | Positive integer version; defaults to `1`. Encryption always uses this version. |
 | `GNVIPI_MASTER_KEY_PREVIOUS` | Comma-separated `version:base64` pairs accepted for decryption. |
@@ -423,5 +437,4 @@ around them as if they exist:
 - Per-token rate limits.
 - A master-key rotation or re-encrypt command (phase 2).
 - Reading a stored provider secret back through any API.
-- Shared keys that carry a credential; shared keys are `none` only.
 - Per-user provider definitions; providers are global.

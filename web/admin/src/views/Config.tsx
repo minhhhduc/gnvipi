@@ -5,7 +5,6 @@ import { computeAutoModeOptions, computeCycleAvailableOptions, computeCycleUnsel
 import { isSuperuserLevelRole, type AdminUser } from "../lib/auth";
 import type { CycleConfig, ModelsResponse, UserList } from "../lib/types";
 import { Card, CardHead, Empty, IconChevronDown, IconChevronUp, IconX, PageHeader } from "../components/ui";
-import { HealthPill } from "../components/Shell";
 
 const ENGINES: [string, string][] = [
   ["", "Disabled"],
@@ -219,12 +218,12 @@ export function ConfigView({ user }: { user: AdminUser }) {
     [catalog.models, cycle.models, cycle.available],
   );
 
-  if (loading) return <><PageHeader title="Config" sub="Auto model, web search and the cycle chain"><HealthPill /></PageHeader><Card><Empty title="Loading…" body="Reading configuration." /></Card></>;
+  if (loading) return <><PageHeader title="Config" sub="Auto model, web search and the cycle chain"></PageHeader><Card><Empty title="Loading…" body="Reading configuration." /></Card></>;
 
   return (
     <>
       <PageHeader title="Config" sub="Auto model, web search and the cycle chain">
-        <HealthPill />
+        
       </PageHeader>
 
       {isSuperuser && (

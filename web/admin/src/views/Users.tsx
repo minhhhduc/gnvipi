@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../lib/api";
 import { useUi } from "../components/ui";
 import { Card, CardHead, Dialog, Empty, PageHeader, Pager } from "../components/ui";
-import { HealthPill } from "../components/Shell";
 import type { AdminUser } from "../lib/auth";
 import type { AdminUserRecord } from "../lib/types";
 import {
@@ -95,7 +94,7 @@ export function UsersView({ user }: { user: AdminUser }) {
   return (
     <>
       <PageHeader title="Users" sub="Superuser-only account administration">
-        <HealthPill />
+        
         <button class="btn btn-primary" onClick={() => setDialog({ kind: "create" })}>New user</button>
       </PageHeader>
 

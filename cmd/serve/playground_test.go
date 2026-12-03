@@ -134,10 +134,10 @@ func TestPlaygroundModelsIsolatesUsers(t *testing.T) {
 	if userOne.UserID != "u1" || userOne.Union {
 		t.Fatalf("user u1 target = %+v", userOne)
 	}
-	if !findPlaygroundModel(userOne.Models, "shared-alias", "up-u1") {
+	if !findPlaygroundModel(userOne.Models, "p1/shared-alias", "up-u1") {
 		t.Fatalf("u1 does not see its own shared-alias: %+v", userOne.Models)
 	}
-	if findPlaygroundModel(userOne.Models, "shared-alias", "up-u2") {
+	if findPlaygroundModel(userOne.Models, "p1/shared-alias", "up-u2") {
 		t.Fatal("u1 sees u2's key")
 	}
 	// A shared none-key mapping is the operator's configuration: the picker
@@ -152,10 +152,10 @@ func TestPlaygroundModelsIsolatesUsers(t *testing.T) {
 	}
 
 	userTwo := playgroundModels(t, playgroundRequest(t, playgroundTestEngine(t, playgroundIdentity("u2", auth.RoleUser), &rows), http.MethodGet, "/admin/api/playground/models", "").Body.String())
-	if findPlaygroundModel(userTwo.Models, "shared-alias", "up-u1") {
+	if findPlaygroundModel(userTwo.Models, "p1/shared-alias", "up-u1") {
 		t.Fatal("u2 sees u1's key")
 	}
-	if !findPlaygroundModel(userTwo.Models, "shared-alias", "up-u2") {
+	if !findPlaygroundModel(userTwo.Models, "p1/shared-alias", "up-u2") {
 		t.Fatal("u2 does not see its own alias")
 	}
 
@@ -163,7 +163,7 @@ func TestPlaygroundModelsIsolatesUsers(t *testing.T) {
 	if !owner.Union {
 		t.Fatal("owner union view is not marked as a union")
 	}
-	if !findPlaygroundModel(owner.Models, "shared-alias", "up-u1") || !findPlaygroundModel(owner.Models, "shared-alias", "up-u2") {
+	if !findPlaygroundModel(owner.Models, "p1/shared-alias", "up-u1") || !findPlaygroundModel(owner.Models, "p1/shared-alias", "up-u2") {
 		t.Fatalf("owner union missed an account alias: %+v", owner.Models)
 	}
 	if !findPlaygroundModel(owner.Models, providerstore.PublicModelID("p1", "shared-none"), "") {
@@ -174,7 +174,7 @@ func TestPlaygroundModelsIsolatesUsers(t *testing.T) {
 	if selected.Union || selected.UserID != "u2" {
 		t.Fatalf("owner selected view = %+v", selected)
 	}
-	if findPlaygroundModel(selected.Models, "shared-alias", "up-u1") {
+	if findPlaygroundModel(selected.Models, "p1/shared-alias", "up-u1") {
 		t.Fatal("owner selected u2 still sees u1's key")
 	}
 

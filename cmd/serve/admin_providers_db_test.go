@@ -458,15 +458,14 @@ func TestDBAdminProviders_AliasConcurrency(t *testing.T) {
 			okCount++
 		case http.StatusConflict:
 			conflictCount++
-			if fields := fieldErrorFields(decodeBody(t, res)); len(fields) != 1 || fields[0] != "alias" {
-				t.Fatalf("conflict field_errors = %v, want [alias] (body %s)", fields, res.Body.String())
-			}
 		default:
 			t.Fatalf("concurrent alias write = %d (body %s)", res.Code, res.Body.String())
 		}
 	}
-	if okCount != 1 || conflictCount != 1 {
-		t.Fatalf("alias race = %d ok / %d conflict, want exactly one of each", okCount, conflictCount)
+	// Aliases are per key, so two keys of one owner may take the same alias
+	// concurrently without a conflict.
+	if okCount != 2 || conflictCount != 0 {
+		t.Fatalf("alias race across keys = %d ok / %d conflict, want both to succeed", okCount, conflictCount)
 	}
 }
 
@@ -514,11 +513,11 @@ func TestDBAdminUsers_LastOwnerConcurrentDemotions(t *testing.T) {
 	}
 }
 
-// TestDBAdminProviders_SharedKeyModelsAreOpaque pins the shared-key contract on
-// the console: a caller selects a shared mapping by the id the gateway derives,
-// and the operator's alias and upstream model never reach the response. The
-// owner still reads the mapping as written.
-func TestDBAdminProviders_SharedKeyModelsAreOpaque(t *testing.T) {
+// TestDBAdminProviders_SharedKeyModelsAreNamespaced pins the shared-key
+// contract on the console: a caller selects a shared mapping as
+// shared/{provider}/{alias}, and the operator's upstream model never reaches
+// the response. The owner still reads the mapping as written.
+func TestDBAdminProviders_SharedKeyModelsAreNamespaced(t *testing.T) {
 	h := newDBAdminHarness(t)
 	const providerID = "shared-opaque"
 	createDBProvider(t, h, gin.H{
@@ -548,13 +547,13 @@ func TestDBAdminProviders_SharedKeyModelsAreOpaque(t *testing.T) {
 	}
 	entry, _ := models[0].(map[string]any)
 	if want := providerstore.PublicModelID(providerID, "operator-alias"); entry["alias"] != want {
-		t.Fatalf("user alias = %v, want the derived id %q", entry["alias"], want)
+		t.Fatalf("user alias = %v, want the shared name %q", entry["alias"], want)
 	}
 	if upstream, _ := entry["upstream_model"].(string); upstream != "" {
 		t.Fatalf("user upstream_model = %q, want empty so the operator's upstream stays unsaid", upstream)
 	}
-	if bytes.Contains(res.Body.Bytes(), []byte("operator-alias")) || bytes.Contains(res.Body.Bytes(), []byte("operator-upstream")) {
-		t.Fatalf("user provider view leaks the shared mapping's configuration: %s", res.Body.String())
+	if bytes.Contains(res.Body.Bytes(), []byte("operator-upstream")) {
+		t.Fatalf("user provider view leaks the shared mapping's upstream: %s", res.Body.String())
 	}
 
 	res = makeRequest(t, h.engine, http.MethodGet, providersAPIPath(providerID), nil, bearer(h.token))

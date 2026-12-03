@@ -1,7 +1,7 @@
 import { isSuperuserLevelRole, type AdminUser } from "./auth";
-import type { KeyModel, ProviderKey, ProviderModel } from "./types";
+import type { KeyModel, ProviderKey } from "./types";
 
-export type KeyReach = "full" | "disable" | "none";
+export type KeyReach = "full" | "none";
 
 export const AUTH_SCHEMES = ["bearer", "header", "basic", "none"] as const;
 
@@ -28,7 +28,7 @@ function requiredString(value: unknown, field: string): string {
 
 /**
  * Only the fields the screens render cross into the UI. Writes are separate, so
- * a plaintext secret (which the server never returns anyway) cannot survive this.
+ * plaintext from the OTP reveal flow cannot survive this key-list parser.
  */
 function keyRecord(value: unknown): ProviderKey {
   if (!value || typeof value !== "object") throw new Error("Invalid keys response: key");
@@ -59,12 +59,21 @@ export function parseKeyList(value: unknown): ProviderKey[] {
   return body.keys.map(keyRecord);
 }
 
-export function parseKeyModels(value: unknown): KeyModel[] {
-  if (!value || typeof value !== "object") throw new Error("Invalid key models response");
+/** One model row plus the key that serves it. */
+export interface ManagedModel extends KeyModel {
+  key_id: string;
+  key_name: string;
+  key_auth_scheme: string;
+  key_last4: string | null;
+  key_owner_id: string | null;
+}
+
+export function parseManagedModels(value: unknown): ManagedModel[] {
+  if (!value || typeof value !== "object") throw new Error("Invalid models response");
   const body = value as Record<string, unknown>;
-  if (!Array.isArray(body.models)) throw new Error("Invalid key models response");
+  if (!Array.isArray(body.models)) throw new Error("Invalid models response");
   return body.models.map((item) => {
-    if (!item || typeof item !== "object") throw new Error("Invalid key models response");
+    if (!item || typeof item !== "object") throw new Error("Invalid models response");
     const raw = item as Record<string, unknown>;
     return {
       alias: requiredString(raw.alias, "alias"),
@@ -74,6 +83,11 @@ export function parseKeyModels(value: unknown): KeyModel[] {
       fallback_statuses: numberList(raw.fallback_statuses),
       allow_shadow: raw.allow_shadow === true,
       legacy_position: optionalNumber(raw.legacy_position),
+      key_id: requiredString(raw.key_id, "key_id"),
+      key_name: optionalString(raw.key_name),
+      key_auth_scheme: optionalString(raw.key_auth_scheme),
+      key_last4: typeof raw.key_last4 === "string" && raw.key_last4 ? raw.key_last4 : null,
+      key_owner_id: typeof raw.key_owner_id === "string" && raw.key_owner_id ? raw.key_owner_id : null,
     };
   });
 }
@@ -90,13 +104,14 @@ export function keyOwnerLabel(user: AdminUser, key: ProviderKey): string {
 }
 
 /**
- * Per-row reach, mirroring the server: a superuser reaches every key, a key's
- * owner reaches it fully, an admin reaches a foreign key only to disable it.
+ * Per-row reach, mirroring the server: a key belongs to its owner. A shared key
+ * has no owner and only a superuser manages it. No account reaches another
+ * account's key, root included.
  */
 export function keyReach(user: AdminUser, key: ProviderKey): KeyReach {
-  if (isSuperuserLevelRole(user.role)) return "full";
   if (key.owner_id && key.owner_id === user.id) return "full";
-  return user.role === "admin" ? "disable" : "none";
+  if (!key.owner_id && isSuperuserLevelRole(user.role)) return "full";
+  return "none";
 }
 
 export function canManageProviders(role: string): boolean {
@@ -115,12 +130,8 @@ export function canDeleteKey(reach: KeyReach): boolean {
   return reach === "full";
 }
 
-export function canEditKeyModels(reach: KeyReach): boolean {
-  return reach === "full";
-}
-
 export function canToggleKey(reach: KeyReach): boolean {
-  return reach === "full" || reach === "disable";
+  return reach === "full";
 }
 
 export function keyNameError(name: string): string | null {
@@ -138,7 +149,7 @@ export interface KeyFormInput {
   secret?: string;
   keyEnv?: string;
   keyRef?: string;
-  /** key_ref is owner/admin-only on the server; users never send it. */
+  /** Legacy payload support; the server rejects new key_ref writes for every role. */
   allowKeyRef?: boolean;
 }
 
@@ -178,70 +189,74 @@ export function keyUpdatePayload(input: KeyFormInput): Record<string, unknown> {
   return keyPayload(input);
 }
 
-export function keyDisablePayload(): { enabled: false } {
-  return { enabled: false };
+export interface ModelFields {
+  alias: string;
+  upstreamModel: string;
+  hidden?: boolean;
+  fallbacks?: string[];
+  fallbackStatuses?: number[];
+  allowShadow?: boolean;
+  legacyPosition?: number;
 }
 
-function upstreamFor(alias: string, upstream: string): string {
-  const value = upstream.trim();
-  if (value) return value;
-  return alias.endsWith("/*") ? "" : alias;
+export interface CreateModelInput extends ModelFields {
+  keyName?: string;
+  authKey?: string;
+  apiKey?: string;
+  shared?: boolean;
 }
 
-function newKeyModel(alias: string, upstream: string): KeyModel {
+function modelBody(input: ModelFields): Record<string, unknown> {
+  const alias = input.alias.trim();
+  if (!alias) throw new Error("Model is required");
+  const upstream = input.upstreamModel.trim();
   return {
     alias,
-    upstream_model: upstreamFor(alias, upstream),
-    hidden: false,
-    fallbacks: [],
-    fallback_statuses: [],
-    allow_shadow: false,
-    legacy_position: 0,
+    upstream_model: alias.endsWith("/*") ? upstream : upstream || alias,
+    hidden: !!input.hidden,
+    fallbacks: input.fallbacks ?? [],
+    fallback_statuses: input.fallbackStatuses ?? [],
+    allow_shadow: !!input.allowShadow,
+    legacy_position: input.legacyPosition ?? 0,
   };
 }
 
-/** Add or remove one alias on a key while preserving the rest of its settings. */
-export function toggleKeyModel(
-  current: KeyModel[],
-  choice: { alias: string; upstream_model: string },
-  selected: boolean,
-): KeyModel[] {
-  const alias = choice.alias.trim();
-  if (!alias) return current;
-  if (!selected) return current.filter((item) => item.alias !== alias);
-  if (current.some((item) => item.alias === alias)) return current;
-  return [...current, newKeyModel(alias, choice.upstream_model)];
-}
-
-/** Provider aliases a key does not carry yet, deduplicated, for one-click adding. */
-export function modelChoices(
-  providerModels: ProviderModel[] | undefined,
-  keyModels: KeyModel[],
-): { alias: string; upstream_model: string }[] {
-  const taken = new Set(keyModels.map((item) => item.alias));
-  const seen = new Set<string>();
-  const out: { alias: string; upstream_model: string }[] = [];
-  for (const item of providerModels ?? []) {
-    const alias = (item.alias || "").trim();
-    if (!alias || taken.has(alias) || seen.has(alias)) continue;
-    seen.add(alias);
-    out.push({ alias, upstream_model: item.upstream_model || alias });
+/** Create one model together with its first key. */
+export function createModelPayload(input: CreateModelInput): Record<string, unknown> {
+  const payload = modelBody(input);
+  const auth = input.authKey?.trim() ?? "";
+  const api = input.apiKey?.trim() ?? "";
+  const scheme = auth ? "bearer" : api ? "header" : "none";
+  payload.auth_scheme = scheme;
+  if (auth || api) {
+    payload.secret = auth && api
+      ? JSON.stringify({ auth_key: auth, api_key: api, api_key_header: "x-api-key" })
+      : auth || api;
   }
-  return out;
+  if (scheme === "header") payload.auth_header_name = "x-api-key";
+  const keyName = input.keyName?.trim();
+  if (keyName) payload.key_name = keyName;
+  if (input.shared) payload.shared = true;
+  return payload;
 }
 
-export function keyModelsPayload(models: KeyModel[]): { models: KeyModel[] } {
+/** Update every key row of one model. */
+export function updateModelPayload(input: ModelFields & { fromAlias?: string; keyOwnerID?: string | null }): Record<string, unknown> {
   return {
-    models: models.map((item) => ({
-      alias: item.alias.trim(),
-      upstream_model: upstreamFor(item.alias.trim(), item.upstream_model ?? ""),
-      hidden: !!item.hidden,
-      fallbacks: item.fallbacks ?? [],
-      fallback_statuses: item.fallback_statuses ?? [],
-      allow_shadow: !!item.allow_shadow,
-      legacy_position: item.legacy_position ?? 0,
-    })),
+    ...modelBody(input),
+    ...(input.fromAlias ? { from_alias: input.fromAlias } : {}),
+    key_owner_id: input.keyOwnerID ?? "",
   };
+}
+
+/** Delete a model across all of its keys. */
+export function deleteModelPayload(alias: string, keyOwnerID: string | null): Record<string, unknown> {
+  return { alias: alias.trim(), key_owner_id: keyOwnerID ?? "" };
+}
+
+/** Detach one key from one model. */
+export function managedModelDeletePayload(keyId: string, alias: string): Record<string, unknown> {
+  return { key_id: keyId, alias: alias.trim() };
 }
 
 export async function copyBaseUrl(value: string, write?: (text: string) => Promise<void>): Promise<boolean> {

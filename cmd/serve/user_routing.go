@@ -101,8 +101,9 @@ func (u *userRoutingPrefs) cycleTargets(ctx context.Context, userID string) ([]s
 }
 
 // validateTarget rejects aliases this account cannot reach. The key-aware
-// router selects personal candidates for the key owner and shared `none` keys only,
-// so an alias that exists solely in another account's key is ErrKeyRequired.
+// router selects personal candidates for the key owner and shared keys for
+// every account, so an alias that exists solely in another account's key is
+// ErrKeyRequired.
 func (u *userRoutingPrefs) validateTarget(ctx context.Context, userID, target string) error {
 	if u.router == nil {
 		return errors.New("routing is not available")

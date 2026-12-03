@@ -16,8 +16,10 @@ const PAGE_ROLES: Record<Page, readonly AdminRole[]> = {
   playground: ["root", "superuser", "admin", "user"],
   // The API guide is reference material; every role holds its own key.
   api: ["root", "superuser", "admin", "user"],
+  // Reference material; open to everyone signed in.
+  docs: ["root", "superuser", "admin", "user"],
   // Every role reaches Models, because that is where users manage their own
-  // provider keys and per-key model aliases.
+  // provider models and the key each model uses.
   models: ["root", "superuser", "admin", "user"],
   config: ["root", "superuser", "admin"],
   chromes: ["root", "superuser", "admin"],
@@ -35,6 +37,7 @@ const PAGE_PATHS: Record<Page, string> = {
   playground: "/playground",
   api: "/api",
   models: "/models",
+  docs: "/docs",
   config: "/config",
   chromes: "/chromes",
   tokens: "/tokens",
@@ -47,7 +50,7 @@ const PATH_PAGES = Object.fromEntries(
 ) as Record<string, Page>;
 
 export function pageAllowed(page: Page, role: AdminRole): boolean {
-  return PAGE_ROLES[page].includes(role);
+  return Object.hasOwn(PAGE_ROLES, page) && PAGE_ROLES[page].includes(role);
 }
 
 /** The clean URL a page lives at. */
@@ -65,7 +68,7 @@ export function pageFromPath(pathname: string, role?: AdminRole): Page {
 /** Legacy ?page= links still resolve while their clean path is adopted. */
 export function pageFromUrl(search: string, role?: AdminRole): Page {
   const value = rawPageFromUrl(search);
-  const page = (value in PAGE_ROLES ? value : "stats") as Page;
+  const page = (Object.hasOwn(PAGE_ROLES, value) ? value : "stats") as Page;
   return role && !pageAllowed(page, role) ? "stats" : page;
 }
 

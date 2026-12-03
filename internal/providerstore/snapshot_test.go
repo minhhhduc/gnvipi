@@ -86,12 +86,6 @@ func TestBuildSnapshotRejectsInvalidRows(t *testing.T) {
 			rows.Keys[0].AuthScheme = SchemeBearer
 			rows.Keys[0].KeyEnv = "GNVIPI_MASTER_KEY"
 		},
-		"shared credential key": func(rows *Rows) {
-			rows.Keys[0].OwnerID = ""
-			rows.Keys[0].AuthScheme = SchemeBearer
-			rows.Keys[0].KeyEnv = "GNVIPI_KEY_TEST_ENV"
-			rows.KeyModels[0].OwnerID = ""
-		},
 	}
 	for name, mutate := range mutations {
 		t.Run(name, func(t *testing.T) {

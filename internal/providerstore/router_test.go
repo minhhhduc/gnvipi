@@ -208,6 +208,26 @@ func TestRouterSharedNoneKey(t *testing.T) {
 	}
 }
 
+func TestRouterSharedKeyCarriesCredential(t *testing.T) {
+	ring := testKeyring(t)
+	key := sealKey(t, ring, testKey("ks", "p1", "", SchemeBearer), []byte("shared-secret"))
+	rows := Rows{
+		Providers: []ProviderRow{validProviderRow("p1", true)},
+		Keys:      []KeyRow{key},
+		KeyModels: []KeyModelRow{exactModel("ks", "p1", "", "shared-cred", "up")},
+	}
+	route, err := routerFor(t, rows, StoreOptions{Keyring: ring}).Resolve(context.Background(), "not-the-owner", "shared-cred", "openai-chat")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if route.KeyID != "ks" || route.OwnerID != "" {
+		t.Fatalf("route = key %q owner %q, want the shared key", route.KeyID, route.OwnerID)
+	}
+	if route.Provider.Auth.Scheme != provider.AuthBearer || route.Provider.Auth.Key != "shared-secret" {
+		t.Fatalf("auth = %+v, want the shared key's bearer credential", route.Provider.Auth)
+	}
+}
+
 func TestRouterHiddenModelAndMapping(t *testing.T) {
 	base := func() Rows {
 		return Rows{
@@ -233,6 +253,56 @@ func TestRouterHiddenModelAndMapping(t *testing.T) {
 	rows.ModelState = []ModelStateRow{{ModelID: "m", Deleted: true}}
 	if _, err := routerFor(t, rows, StoreOptions{}).Resolve(context.Background(), "u1", "m", "openai-chat"); !errors.Is(err, ErrModelHidden) {
 		t.Fatalf("deleted state error = %v", err)
+	}
+}
+
+func TestRouterNamespacedModelState(t *testing.T) {
+	rows := Rows{
+		Providers: []ProviderRow{validProviderRow("p1", true), validProviderRow("p2", true)},
+		Keys: []KeyRow{
+			testKey("k1", "p1", "u1", SchemeNone),
+			testKey("k2", "p2", "u1", SchemeNone),
+			testKey("ks", "p1", "", SchemeNone),
+			testKey("k-foreign", "p1", "u2", SchemeNone),
+		},
+		KeyModels: []KeyModelRow{
+			exactModel("k1", "p1", "u1", "same", "up-one"),
+			exactModel("k2", "p2", "u1", "same", "up-two"),
+			exactModel("ks", "p1", "", "shared", "up-shared"),
+			exactModel("k-foreign", "p1", "u2", "foreign", "up-foreign"),
+		},
+		ModelState: []ModelStateRow{
+			{ModelID: "p1/same", Hidden: true},
+			{ModelID: PublicModelID("p1", "shared"), Deleted: true},
+			{ModelID: "p1/foreign", Hidden: true},
+		},
+	}
+	router := routerFor(t, rows, StoreOptions{})
+	ctx := context.Background()
+
+	if _, err := router.Resolve(ctx, "u1", "p1/same", "openai-chat"); !errors.Is(err, ErrModelHidden) {
+		t.Fatalf("resolve masked personal id = %v, want ErrModelHidden", err)
+	}
+	route, err := router.Resolve(ctx, "u1", "same", "openai-chat")
+	if err != nil || route.ProviderID != "p2" {
+		t.Fatalf("bare alias after p1 mask = %+v, %v; want p2", route, err)
+	}
+	if _, err := router.Resolve(ctx, "u1", "shared", "openai-chat"); !errors.Is(err, ErrModelHidden) {
+		t.Fatalf("masked shared public id via alias = %v, want ErrModelHidden", err)
+	}
+	if _, err := router.Resolve(ctx, "u1", PublicModelID("p1", "shared"), "openai-chat"); !errors.Is(err, ErrModelHidden) {
+		t.Fatalf("masked shared public id = %v, want ErrModelHidden", err)
+	}
+	if _, err := router.Resolve(ctx, "u1", "p1/foreign", "openai-chat"); !errors.Is(err, ErrModelHidden) ||
+		strings.Contains(err.Error(), "p1") {
+		t.Fatalf("masked foreign model = %v, want a silent ErrModelHidden", err)
+	}
+
+	snapshot := router.store.Current()
+	for _, model := range snapshot.AvailableModels("u1", false) {
+		if model.Name == "p1/same" || model.PublicID == PublicModelID("p1", "shared") {
+			t.Fatalf("masked model remains available: %+v", model)
+		}
 	}
 }
 
@@ -605,5 +675,62 @@ func TestRouterCredentialSourceMatrix(t *testing.T) {
 		if route.Provider.Auth.Key != want {
 			t.Fatalf("%s: auth key = %q, want %q", alias, route.Provider.Auth.Key, want)
 		}
+	}
+}
+
+// TestRouterProviderPrefixedNames pins the caller-facing {provider}/{alias}
+// name: it constrains resolution to that provider while the bare alias keeps
+// working for compatibility.
+func TestRouterProviderPrefixedNames(t *testing.T) {
+	rows := Rows{
+		Providers: []ProviderRow{validProviderRow("p1", true), validProviderRow("p2", true)},
+		Keys: []KeyRow{
+			testKey("k1", "p1", "u1", SchemeNone),
+			testKey("k2", "p2", "u1", SchemeNone),
+			testKey("k3", "p1", "u1", SchemeNone),
+		},
+		KeyModels: []KeyModelRow{
+			exactModel("k1", "p1", "u1", "same", "up-one"),
+			exactModel("k2", "p2", "u1", "same", "up-two"),
+			wildcardModel("k3", "p1", "u1", "vendor/*", ""),
+		},
+	}
+	router := routerFor(t, rows, StoreOptions{})
+	ctx := context.Background()
+
+	one, err := router.Resolve(ctx, "u1", "p1/same", "openai-chat")
+	if err != nil || one.ProviderID != "p1" || one.UpstreamModel != "up-one" {
+		t.Fatalf("p1/same = %+v, %v; want p1/up-one", one, err)
+	}
+	two, err := router.Resolve(ctx, "u1", "p2/same", "openai-chat")
+	if err != nil || two.ProviderID != "p2" || two.UpstreamModel != "up-two" {
+		t.Fatalf("p2/same = %+v, %v; want p2/up-two", two, err)
+	}
+	if _, err := router.Resolve(ctx, "u1", "same", "openai-chat"); err != nil {
+		t.Fatalf("bare alias resolve: %v", err)
+	}
+	wild, err := router.Resolve(ctx, "u1", "p1/vendor/model-x", "openai-chat")
+	if err != nil || wild.ProviderID != "p1" || wild.UpstreamModel != "model-x" {
+		t.Fatalf("p1/vendor/model-x = %+v, %v; want p1 prefix-stripped", wild, err)
+	}
+	if _, err := router.Resolve(ctx, "u1", "ghost/same", "openai-chat"); !errors.Is(err, ErrModelNotFound) {
+		t.Fatalf("unknown provider prefix = %v, want ErrModelNotFound", err)
+	}
+}
+
+func TestAvailableModelsNamesAreNamespaced(t *testing.T) {
+	rows := Rows{
+		Providers: []ProviderRow{validProviderRow("p1", true)},
+		Keys:      []KeyRow{testKey("k1", "p1", "u1", SchemeNone)},
+		KeyModels: []KeyModelRow{exactModel("k1", "p1", "u1", "same", "up")},
+	}
+	snapshot := mustBuildSnapshot(t, rows, 1, BuildOptions{Now: fixedNow})
+	models := snapshot.AvailableModels("u1", false)
+	if len(models) != 1 || models[0].Name != "p1/same" || models[0].Alias != "same" {
+		t.Fatalf("available models = %+v, want p1/same", models)
+	}
+	aliases := snapshot.ModelAliases()
+	if len(aliases) != 1 || aliases[0].ID != "p1/same" {
+		t.Fatalf("model aliases = %+v, want p1/same", aliases)
 	}
 }

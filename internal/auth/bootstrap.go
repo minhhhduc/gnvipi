@@ -255,9 +255,8 @@ type RootInput struct {
 // every restart. The advisory lock serializes concurrent starts; the seeded row
 // is audited as the system.
 //
-// The password is not checked against the login policy: the documented default
-// is a first-sign-in credential and MustChangePassword forces a real password
-// before the console answers anything else.
+// The password is not checked against the login policy; the caller decides
+// whether MustChangePassword forces a replacement before other admin routes.
 func EnsureRoot(ctx context.Context, db DB, in RootInput, cfg BootstrapConfig) (*User, bool, error) {
 	cfg = cfg.normalized()
 	username := strings.TrimSpace(in.Username)

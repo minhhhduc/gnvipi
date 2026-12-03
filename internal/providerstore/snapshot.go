@@ -153,6 +153,9 @@ type AvailableModel struct {
 	ProviderID    string
 	Alias         string
 	UpstreamModel string
+	// Name is the caller-facing model name: {provider}/{alias} for a personal
+	// mapping, and the shared public id for a shared one.
+	Name string
 	// PublicID is set for a shared mapping: the id a caller selects instead of
 	// the alias. It is empty for the caller's own mappings.
 	PublicID string
@@ -204,9 +207,11 @@ func (s *Snapshot) AvailableModels(userID string, allAccounts bool) []AvailableM
 			ProviderID:    c.providerID,
 			Alias:         c.alias,
 			UpstreamModel: c.upstreamModel,
+			Name:          c.providerID + "/" + c.alias,
 		}
 		if c.shared {
 			model.PublicID = PublicModelID(c.providerID, c.alias)
+			model.Name = model.PublicID
 		}
 		out = append(out, model)
 	}
@@ -218,7 +223,7 @@ func (s *Snapshot) AvailableModels(userID string, allAccounts bool) []AvailableM
 		if s.isProtected != nil && s.isProtected(alias) && !c.allowShadow {
 			return false, false
 		}
-		if c.hidden || c.credential != nil {
+		if c.hidden || c.credential != nil || s.candidateBlocked(c) {
 			return true, false
 		}
 		return true, true
@@ -326,7 +331,7 @@ func (s *Snapshot) ModelAliases() []ModelAlias {
 		for alias, list := range aliases {
 			for _, c := range list {
 				if !c.hidden {
-					add(alias, c.providerID)
+					add(c.providerID+"/"+alias, c.providerID)
 					break
 				}
 			}
@@ -522,6 +527,22 @@ func BuildSnapshot(rows Rows, version int64, opts BuildOptions) (*Snapshot, erro
 
 	snap.sort()
 	return snap, nil
+}
+
+// modelBlocked reports whether a model_state row hides or deletes an id.
+func (s *Snapshot) modelBlocked(id string) bool {
+	state, ok := s.modelState[id]
+	return ok && (state.Hidden || state.Deleted)
+}
+
+// candidateBlocked applies model state to both identities a mapping exposes:
+// its bare alias (legacy/global masks) and its caller-facing id (the value the
+// console lists and writes into model_state).
+func (s *Snapshot) candidateBlocked(c *candidate) bool {
+	if s.modelBlocked(c.alias) || s.modelBlocked(c.providerID+"/"+c.alias) {
+		return true
+	}
+	return c.shared && s.modelBlocked(PublicModelID(c.providerID, c.alias))
 }
 
 func (c *candidate) applyCredential(credential ResolvedCredential) {
