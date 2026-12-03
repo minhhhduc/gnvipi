@@ -72,6 +72,41 @@ export function IconWarn() {
   );
 }
 
+
+export function IconPencil() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+      <path d="M3 11.5V13h1.5L12 5.5 10.5 4 3 11.5z" stroke-linejoin="round" />
+      <path d="M9.5 5L11 6.5" stroke-linecap="round" />
+    </svg>
+  );
+}
+
+export function IconPlay() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+      <path d="M5 3.5v9l7-4.5z" />
+    </svg>
+  );
+}
+
+export function IconTrash() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+      <path d="M3 4.5h10M6.5 4.5V3h3v1.5M5 4.5l.6 8h4.8l.6-8" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+  );
+}
+
+export function IconEye() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+      <path d="M1.5 8S4 4 8 4s6.5 4 6.5 4-2.5 4-6.5 4-6.5-4-6.5-4z" stroke-linejoin="round" />
+      <circle cx="8" cy="8" r="1.6" />
+    </svg>
+  );
+}
+
 export function Switch({
   checked,
   onChange,
@@ -107,12 +142,12 @@ export function PageHeader({
 }) {
   const { theme, toggle } = useContext(ThemeContext);
   return (
-    <div class="mb-4 flex items-start gap-4">
-      <div>
-        <h1 class="text-[23px] font-bold tracking-[-0.03em]">{title}</h1>
+    <div class="mb-4 flex flex-wrap items-start gap-x-4 gap-y-2">
+      <div class="min-w-0 flex-1">
+        <h1 class="truncate text-[23px] font-bold tracking-[-0.03em]">{title}</h1>
         <div class="mt-0.5 text-[13px] text-dim">{sub}</div>
       </div>
-      <div class="ml-auto flex flex-wrap items-center justify-end gap-2.5">
+      <div class="flex flex-wrap items-center gap-2.5 md:ml-auto md:justify-end">
         {children}
         <span class="flex items-center gap-1.5 text-xs text-dim">
           {theme === "dark" ? "Dark" : "Light"}
@@ -137,10 +172,10 @@ export function Card({ children, class: cls = "" }: { children: ComponentChildre
 
 export function CardHead({ title, sub, children }: { title: string; sub?: string; children?: ComponentChildren }) {
   return (
-    <div class="flex items-center gap-2.5 border-b border-line px-[15px] py-[13px]">
+    <div class="flex flex-wrap items-center gap-2.5 border-b border-line px-[15px] py-[13px]">
       <h2 class="text-sm font-semibold tracking-[-0.01em]">{title}</h2>
       {sub && <span class="text-xs text-dim">{sub}</span>}
-      {children && <div class="ml-auto flex items-center gap-2">{children}</div>}
+      {children && <div class="flex flex-wrap items-center gap-2 sm:ml-auto">{children}</div>}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import { UsageLogView } from "./views/UsageLog";
 import { PlaygroundView } from "./views/Playground";
 import { ApiView } from "./views/Api";
 import { ModelsView } from "./views/Models";
+import { DocsView } from "./views/Docs";
 import { ConfigView } from "./views/Config";
 import { ChromesView } from "./views/Chromes";
 import { TokensView } from "./views/Tokens";
@@ -244,6 +245,7 @@ export function App() {
     effectivePage === "models" ? <ModelsView user={user} /> :
     effectivePage === "playground" ? <PlaygroundView user={user} /> :
     effectivePage === "api" ? <ApiView /> :
+    effectivePage === "docs" ? <DocsView /> :
     effectivePage === "audit" ? <AuditView user={user} /> :
     // User dashboards show scoped request logs, never global aggregate charts.
     effectivePage === "usage" || !operator ? <UsageLogView /> :
