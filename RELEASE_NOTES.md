@@ -7,6 +7,11 @@ This release marks the evolution of `gnvipi` from a specialized NVIDIA Playgroun
 ---
 ## Fixes
 
+- **Tool results carrying images (#486):** An Anthropic `tool_result` with an
+  image no longer fails a Chat upstream with `image content is not valid for
+  this role`. The tool message keeps the text (with an `[image: <media type>]`
+  marker) and the images follow in one labelled user message, so a Claude Code
+  session that read a screenshot stays usable instead of failing forever.
 - **Responses to Chat histories (#454):** Keep mid-turn instructions in place and
   attach delayed tool results to their owning calls. Normalize parameterless
   `function_call` arguments, carry structured tool output as text, and filter
