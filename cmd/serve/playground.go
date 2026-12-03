@@ -67,7 +67,7 @@ func handlePlaygroundModels(runtime *providerRuntime, prefs *modelPrefs) gin.Han
 				for _, model := range snapshot.AvailableModels(target, union) {
 					entry := playgroundModel{
 						Provider:      model.ProviderID,
-						Alias:         model.Alias,
+						Alias:         model.Name,
 						UpstreamModel: model.UpstreamModel,
 						Source:        "key",
 					}
@@ -75,7 +75,7 @@ func handlePlaygroundModels(runtime *providerRuntime, prefs *modelPrefs) gin.Han
 					// account selects it by the id the gateway derives, and the
 					// alias and upstream model stay out of the response.
 					if model.PublicID != "" {
-						entry.Alias, entry.UpstreamModel = model.PublicID, ""
+						entry.UpstreamModel = ""
 					}
 					out = append(out, entry)
 					keyAliases[entry.Alias] = struct{}{}

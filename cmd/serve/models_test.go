@@ -168,7 +168,7 @@ func TestBuildCatalogV2Providers(t *testing.T) {
 	}
 
 	// 1. Verify visible alias
-	chatModel, ok := byID["openrouter/free-chat"]
+	chatModel, ok := byID["openrouter/openrouter/free-chat"]
 	if !ok {
 		t.Fatalf("expected openrouter/free-chat in catalog")
 	}
@@ -183,7 +183,7 @@ func TestBuildCatalogV2Providers(t *testing.T) {
 	}
 
 	// 2. Hidden mapping excluded
-	if _, ok := byID["openrouter/hidden-model"]; ok {
+	if _, ok := byID["openrouter/openrouter/hidden-model"]; ok {
 		t.Errorf("hidden mapping should not appear in catalog")
 	}
 
@@ -193,7 +193,7 @@ func TestBuildCatalogV2Providers(t *testing.T) {
 	}
 
 	// 4. Anthropic direct with capability override
-	claudeModel, ok := byID["claude-3-7-sonnet"]
+	claudeModel, ok := byID["anthropic-direct/claude-3-7-sonnet"]
 	if !ok {
 		t.Fatalf("expected claude-3-7-sonnet in catalog")
 	}
@@ -259,7 +259,7 @@ func TestBuildCatalogWildcardPolicy(t *testing.T) {
 	catPlaceholder := buildCatalog(p, nil)
 	foundPlaceholder := false
 	for _, m := range catPlaceholder {
-		if m.ID == "openrouter/*" {
+		if m.ID == "openrouter/openrouter/*" {
 			foundPlaceholder = true
 			if m.OwnedBy != "OpenRouter" || m.UpstreamProtocol != string(ir.ProtocolOpenAIChat) {
 				t.Errorf("wildcard entry metadata mismatch: %+v", m)
@@ -273,14 +273,14 @@ func TestBuildCatalogWildcardPolicy(t *testing.T) {
 	// 2. Omit policy (WildcardPolicyOmit)
 	catOmit := buildCatalog(p, nil, WithWildcardPolicy(WildcardPolicyOmit))
 	for _, m := range catOmit {
-		if m.ID == "openrouter/*" {
+		if m.ID == "openrouter/openrouter/*" {
 			t.Fatalf("wildcard entry 'openrouter/*' should be omitted under WildcardPolicyOmit")
 		}
 	}
 	// Exact model should still exist under omit policy
 	foundExact := false
 	for _, m := range catOmit {
-		if m.ID == "openrouter/exact-model" {
+		if m.ID == "openrouter/openrouter/exact-model" {
 			foundExact = true
 		}
 	}
@@ -289,7 +289,7 @@ func TestBuildCatalogWildcardPolicy(t *testing.T) {
 	}
 }
 
-func TestBuildCatalogAllowShadow(t *testing.T) {
+func TestBuildCatalogNamespacesProviderModels(t *testing.T) {
 	tempDir := t.TempDir()
 	storePath := filepath.Join(tempDir, "models.json")
 	store, err := gatewayprovider.OpenStore(storePath, nil)
@@ -321,36 +321,34 @@ func TestBuildCatalogAllowShadow(t *testing.T) {
 			},
 		},
 	}
-
-	err = store.Update(func(doc *gatewayprovider.Document) error {
+	if err := store.Update(func(doc *gatewayprovider.Document) error {
 		doc.Providers = providers
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 
 	catalog := buildCatalog(p, getNvidia)
-	var shadowed gatewayModel
-	count := 0
+	byID := make(map[string]gatewayModel)
 	for _, m := range catalog {
-		if m.ID == "custom-shadowed-model" {
-			shadowed = m
-			count++
-		}
+		byID[m.ID] = m
 	}
-	if count != 1 {
-		t.Fatalf("expected exactly one entry for alias 'custom-shadowed-model', got %d", count)
+
+	// The NVIDIA model keeps its bare id; the provider model is namespaced.
+	nvidia, ok := byID["custom-shadowed-model"]
+	if !ok || nvidia.OwnedBy != "nvidia" {
+		t.Fatalf("nvidia entry = %+v, want the bare protected model", nvidia)
 	}
-	if shadowed.OwnedBy != "CustomOwner" {
-		t.Errorf("expected shadowed model owned_by to be CustomOwner, got %q", shadowed.OwnedBy)
+	custom, ok := byID["custom-provider/custom-shadowed-model"]
+	if !ok {
+		t.Fatalf("expected 'custom-provider/custom-shadowed-model' in catalog")
 	}
-	if shadowed.UpstreamProtocol != string(ir.ProtocolAnthropicMessages) {
-		t.Errorf("expected shadowed model upstream_protocol to be anthropic-messages, got %q", shadowed.UpstreamProtocol)
+	if custom.OwnedBy != "CustomOwner" || custom.UpstreamProtocol != string(ir.ProtocolAnthropicMessages) {
+		t.Errorf("namespaced entry = %+v, want CustomOwner/anthropic", custom)
 	}
 }
 
-func TestBuildCatalogAllowShadowFirstWins(t *testing.T) {
+func TestBuildCatalogNamespacedDuplicates(t *testing.T) {
 	tempDir := t.TempDir()
 	storePath := filepath.Join(tempDir, "models.json")
 	store, err := gatewayprovider.OpenStore(storePath, nil)
@@ -370,8 +368,6 @@ func TestBuildCatalogAllowShadowFirstWins(t *testing.T) {
 	}
 	getNvidia := func() []*cliproxy.ModelInfo { return fakeNvidiaModels }
 
-	// Provider 1 comes first in list order, Provider 2 second.
-	// Both have AllowShadow: true on "nvidia/shadowed-model" and on a custom duplicate "custom/duplicate".
 	providers := []gatewayprovider.Provider{
 		{
 			ID:       "prov-1",
@@ -396,12 +392,10 @@ func TestBuildCatalogAllowShadowFirstWins(t *testing.T) {
 			},
 		},
 	}
-
-	err = store.Update(func(doc *gatewayprovider.Document) error {
+	if err := store.Update(func(doc *gatewayprovider.Document) error {
 		doc.Providers = providers
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -410,30 +404,20 @@ func TestBuildCatalogAllowShadowFirstWins(t *testing.T) {
 	for _, m := range catalog {
 		byID[m.ID] = m
 	}
-
-	// 1. Both providers have AllowShadow on NVIDIA model; first provider wins
-	shadowed, ok := byID["nvidia/shadowed-model"]
-	if !ok {
-		t.Fatalf("expected 'nvidia/shadowed-model' in catalog")
+	for _, id := range []string{"prov-1/nvidia/shadowed-model", "prov-2/nvidia/shadowed-model", "prov-1/custom/duplicate", "prov-2/custom/duplicate"} {
+		if _, ok := byID[id]; !ok {
+			t.Fatalf("expected %q in catalog", id)
+		}
 	}
-	if shadowed.OwnedBy != "Provider First" {
-		t.Errorf("expected Provider First to win shadow collision, got owned_by=%q", shadowed.OwnedBy)
+	if nvidia := byID["nvidia/shadowed-model"]; nvidia.OwnedBy != "nvidia" {
+		t.Fatalf("nvidia entry = %+v, want the bare protected model", nvidia)
 	}
-	if shadowed.UpstreamProtocol != string(ir.ProtocolOpenAIChat) {
-		t.Errorf("expected openai-chat protocol from first provider, got %q", shadowed.UpstreamProtocol)
-	}
-
-	// 2. Both providers have AllowShadow on custom alias; first provider wins
-	dup, ok := byID["custom/duplicate"]
-	if !ok {
-		t.Fatalf("expected 'custom/duplicate' in catalog")
-	}
-	if dup.OwnedBy != "Provider First" {
-		t.Errorf("expected Provider First to win duplicate collision, got owned_by=%q", dup.OwnedBy)
+	if byID["prov-1/custom/duplicate"].OwnedBy != "Provider First" {
+		t.Errorf("prov-1 duplicate owned_by = %q", byID["prov-1/custom/duplicate"].OwnedBy)
 	}
 }
 
-func TestBuildCatalogLegacyPositionPrecedence(t *testing.T) {
+func TestBuildCatalogNamespacedLegacyPositions(t *testing.T) {
 	tempDir := t.TempDir()
 	storePath := filepath.Join(tempDir, "models.json")
 	store, err := gatewayprovider.OpenStore(storePath, nil)
@@ -453,9 +437,6 @@ func TestBuildCatalogLegacyPositionPrecedence(t *testing.T) {
 	}
 	getNvidia := func() []*cliproxy.ModelInfo { return fakeNvidiaModels }
 
-	// Provider A is declared first, but has LegacyPosition: 2 (or 0).
-	// Provider B is declared second, but has LegacyPosition: 1.
-	// LegacyPosition 1..N has precedence over higher numbers and over 0.
 	providers := []gatewayprovider.Provider{
 		{
 			ID:       "prov-low-prio",
@@ -480,12 +461,10 @@ func TestBuildCatalogLegacyPositionPrecedence(t *testing.T) {
 			},
 		},
 	}
-
-	err = store.Update(func(doc *gatewayprovider.Document) error {
+	if err := store.Update(func(doc *gatewayprovider.Document) error {
 		doc.Providers = providers
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -494,23 +473,13 @@ func TestBuildCatalogLegacyPositionPrecedence(t *testing.T) {
 	for _, m := range catalog {
 		byID[m.ID] = m
 	}
-
-	// LegacyPosition 1 wins over LegacyPosition 2 despite being declared second
-	shadowed, ok := byID["nvidia/shadow-test"]
-	if !ok {
-		t.Fatalf("expected 'nvidia/shadow-test' in catalog")
+	for _, id := range []string{"prov-low-prio/nvidia/shadow-test", "prov-high-prio/nvidia/shadow-test", "prov-low-prio/custom/pos-test", "prov-high-prio/custom/pos-test"} {
+		if _, ok := byID[id]; !ok {
+			t.Fatalf("expected %q in catalog", id)
+		}
 	}
-	if shadowed.OwnedBy != "Provider High Priority" {
-		t.Errorf("expected Provider High Priority to win due to LegacyPosition: 1, got owned_by=%q", shadowed.OwnedBy)
-	}
-
-	// LegacyPosition 3 (non-zero) wins over LegacyPosition 0 despite being declared second
-	posTest, ok := byID["custom/pos-test"]
-	if !ok {
-		t.Fatalf("expected 'custom/pos-test' in catalog")
-	}
-	if posTest.OwnedBy != "Provider High Priority" {
-		t.Errorf("expected Provider High Priority to win due to LegacyPosition: 3 > 0, got owned_by=%q", posTest.OwnedBy)
+	if nvidia := byID["nvidia/shadow-test"]; nvidia.OwnedBy != "nvidia" {
+		t.Fatalf("nvidia entry = %+v, want the bare protected model", nvidia)
 	}
 }
 
@@ -572,17 +541,17 @@ func TestBuildCatalogHiddenUpstreamModel(t *testing.T) {
 	}
 
 	// 1. Non-wildcard mapping with hidden UpstreamModel must be excluded
-	if _, ok := byID["custom/visible-alias"]; ok {
+	if _, ok := byID["custom-provider/custom/visible-alias"]; ok {
 		t.Errorf("expected 'custom/visible-alias' to be excluded because upstream model is hidden")
 	}
 
 	// 2. Wildcard mapping should be included as placeholder
-	if _, ok := byID["wildcard/*"]; !ok {
+	if _, ok := byID["custom-provider/wildcard/*"]; !ok {
 		t.Errorf("expected 'wildcard/*' placeholder to remain in catalog")
 	}
 
 	// 3. Shadowed NVIDIA model whose alias is visible should be included even if upstream model is in hidden map
-	shadowed, ok := byID["nvidia/base-model"]
+	shadowed, ok := byID["custom-provider/nvidia/base-model"]
 	if !ok {
 		t.Fatalf("expected 'nvidia/base-model' to be present via shadowing")
 	}
@@ -591,7 +560,7 @@ func TestBuildCatalogHiddenUpstreamModel(t *testing.T) {
 	}
 
 	// 4. Shadowed model whose alias itself is hidden must be excluded
-	if _, ok := byID["nvidia/hidden-alias"]; ok {
+	if _, ok := byID["custom-provider/nvidia/hidden-alias"]; ok {
 		t.Errorf("expected 'nvidia/hidden-alias' to be excluded because alias itself is hidden")
 	}
 }
@@ -780,7 +749,7 @@ func TestClaudeCacheRefreshedOnPrefsOnChange(t *testing.T) {
 
 	foundTestModel := false
 	for _, m := range parsed.Models {
-		if m.ID == "test/model-1" {
+		if m.ID == "test-provider/test/model-1" {
 			foundTestModel = true
 			break
 		}
@@ -957,17 +926,17 @@ func TestBuildCatalog_StructuredOutputAdvertised(t *testing.T) {
 		byID[m.ID] = m
 	}
 
-	emulated, ok := byID["claude-emulated"]
+	emulated, ok := byID["anthropic-emulated/claude-emulated"]
 	if !ok || emulated.Capabilities == nil || !emulated.Capabilities.StructuredOutput {
 		t.Errorf("expected claude-emulated to advertise structured_output: true, got %+v", emulated.Capabilities)
 	}
 
-	promptModel, ok := byID["claude-prompt"]
+	promptModel, ok := byID["anthropic-prompt/claude-prompt"]
 	if !ok || promptModel.Capabilities == nil || !promptModel.Capabilities.StructuredOutput {
 		t.Errorf("expected claude-prompt to advertise structured_output: true, got %+v", promptModel.Capabilities)
 	}
 
-	plainModel, ok := byID["claude-plain"]
+	plainModel, ok := byID["anthropic-plain/claude-plain"]
 	if !ok || plainModel.Capabilities == nil || plainModel.Capabilities.StructuredOutput {
 		t.Errorf("expected claude-plain to advertise structured_output: false, got %+v", plainModel.Capabilities)
 	}

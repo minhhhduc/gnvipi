@@ -426,7 +426,7 @@ func TestClientCompat_ClaudeCode_ModelDiscovery(t *testing.T) {
 
 		foundClaude := false
 		for _, m := range resp.Data {
-			if m.ID == "claude-3-7-sonnet-20250219" {
+			if m.ID == "anthro-prov/claude-3-7-sonnet-20250219" {
 				foundClaude = true
 				if m.UpstreamProtocol != string(ir.ProtocolAnthropicMessages) {
 					t.Errorf("claude upstream_protocol = %s, want %s", m.UpstreamProtocol, ir.ProtocolAnthropicMessages)
@@ -434,7 +434,7 @@ func TestClientCompat_ClaudeCode_ModelDiscovery(t *testing.T) {
 			}
 		}
 		if !foundClaude {
-			t.Errorf("claude-3-7-sonnet-20250219 not found in models data: %+v", resp.Data)
+			t.Errorf("anthro-prov/claude-3-7-sonnet-20250219 not found in models data: %+v", resp.Data)
 		}
 	}
 }
