@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhhhduc/gnvipi/internal/gateway/gwerr"
 	"github.com/minhhhduc/gnvipi/internal/gateway/ir"
 	"github.com/minhhhduc/gnvipi/internal/provider/nvidia"
 )
@@ -250,4 +251,117 @@ func TestDefaultRecorderAccountsFailureWithoutUnsignedTokenOverflow(t *testing.T
 		}
 	}
 	t.Fatal("failed request was not accounted")
+}
+
+// captureAccessLog redirects the standard logger and restores it after the
+// test, returning a reader over everything the recorder wrote.
+func captureAccessLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var output bytes.Buffer
+	oldOutput, oldFlags := log.Writer(), log.Flags()
+	log.SetOutput(&output)
+	log.SetFlags(0)
+	t.Cleanup(func() { log.SetOutput(oldOutput); log.SetFlags(oldFlags) })
+	return &output
+}
+
+func TestDefaultRecorderLogsFailureDetailWithoutSecrets(t *testing.T) {
+	output := captureAccessLog(t)
+	rc := NewRequestContext("")
+	rc.ClientModel = "recorder-failure/" + rc.ID
+	rc.ResolvedProvider = "provider"
+	rc.BeginRecording(t.Context(), nil)
+	rc.Complete(ir.Usage{}, &gwerr.Error{
+		Kind:           gwerr.KindOverloaded,
+		UpstreamStatus: 504,
+		Message:        "upstream said: token sk-live-would-leak expired",
+		Secrets:        []string{"sk-live-would-leak"},
+	})
+
+	line := strings.TrimSpace(output.String())
+	if strings.Contains(line, "sk-live-would-leak") {
+		t.Fatalf("access log leaked a credential: %q", line)
+	}
+	var access struct {
+		Error          bool   `json:"error"`
+		ErrorKind      string `json:"error_kind"`
+		UpstreamStatus int    `json:"upstream_status"`
+		ErrorMessage   string `json:"error_message"`
+	}
+	if err := json.Unmarshal([]byte(line), &access); err != nil {
+		t.Fatalf("invalid structured access log: %v: %q", err, line)
+	}
+	if !access.Error || access.ErrorKind != "overloaded" || access.UpstreamStatus != 504 {
+		t.Fatalf("failure detail=%+v", access)
+	}
+	if !strings.Contains(access.ErrorMessage, "[redacted]") {
+		t.Fatalf("error message was not scrubbed: %q", access.ErrorMessage)
+	}
+}
+
+func TestDefaultRecorderClassifiesTransportFailure(t *testing.T) {
+	output := captureAccessLog(t)
+	rc := NewRequestContext("")
+	rc.ClientModel = "recorder-transport/" + rc.ID
+	rc.BeginRecording(t.Context(), nil)
+	rc.Complete(ir.Usage{}, context.DeadlineExceeded)
+
+	var access struct {
+		Error        bool   `json:"error"`
+		ErrorKind    string `json:"error_kind"`
+		ErrorMessage string `json:"error_message"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(output.String())), &access); err != nil {
+		t.Fatalf("invalid structured access log: %v: %q", err, output.String())
+	}
+	if !access.Error || access.ErrorKind != string(gwerr.KindTimeout) || access.ErrorMessage == "" {
+		t.Fatalf("transport failure detail=%+v", access)
+	}
+}
+
+func TestDefaultRecorderTreatsClientCancelAsAbortNotError(t *testing.T) {
+	output := captureAccessLog(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	rc := NewRequestContext("")
+	rc.ClientModel = "recorder-canceled/" + rc.ID
+	rc.BeginRecording(ctx, nil)
+	cancel()
+	// The cancellation hook and this explicit completion race; both see a
+	// canceled inbound context, so either winner yields the same record.
+	rc.Complete(ir.Usage{}, context.Canceled)
+
+	deadline := time.Now().Add(2 * time.Second)
+	var event nvidia.RequestEvent
+	var found bool
+	for time.Now().Before(deadline) {
+		if !found {
+			for _, candidate := range nvidia.GlobalStats.Events(200) {
+				if candidate.Model == rc.ClientModel {
+					event, found = candidate, true
+					break
+				}
+			}
+		}
+		if found && output.Len() > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !found {
+		t.Fatal("client cancel was not accounted")
+	}
+	if event.Err {
+		t.Fatalf("client cancel counted as an error: %+v", event)
+	}
+	var access struct {
+		Error          bool   `json:"error"`
+		ClientCanceled bool   `json:"client_canceled"`
+		ErrorKind      string `json:"error_kind"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(output.String())), &access); err != nil {
+		t.Fatalf("invalid structured access log: %v: %q", err, output.String())
+	}
+	if access.Error || !access.ClientCanceled || access.ErrorKind != "" {
+		t.Fatalf("client cancel row=%+v", access)
+	}
 }
