@@ -7,6 +7,14 @@ This release marks the evolution of `gnvipi` from a specialized NVIDIA Playgroun
 ---
 ## Fixes
 
+- **Access-log failure detail (#484):** A failed request now carries its
+  normalized `error_kind`, the upstream `upstream_status` and a scrubbed,
+  bounded `error_message` next to `error`, so a hung upstream, an upstream
+  rejection and a gateway fault are distinguishable from the access line alone.
+- **Client aborts (#483):** A cancelled inbound context completes the request
+  with `client_canceled` and no longer increments the error counters; a
+  handler-supplied `context.Canceled` without a cancelled inbound context still
+  counts as an error.
 - **Tool results carrying images (#486):** An Anthropic `tool_result` with an
   image no longer fails a Chat upstream with `image content is not valid for
   this role`. The tool message keeps the text (with an `[image: <media type>]`
