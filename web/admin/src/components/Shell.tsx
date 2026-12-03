@@ -53,15 +53,15 @@ export function Shell({
   const { navigate } = useGateway();
   const displayName = user.display_name.trim() || user.username;
   return (
-    <div class="flex min-h-screen">
-      <aside class="sticky top-0 flex h-screen w-[220px] flex-none flex-col gap-1 self-start overflow-y-auto border-r border-line bg-panel px-[14px] py-[18px]">
-        <div class="mb-4 flex items-center gap-2 px-1.5 pt-0.5">
+    <div class="flex min-h-screen flex-col md:flex-row">
+      <aside class="sticky top-0 z-20 flex w-full flex-none flex-col gap-1 border-b border-line bg-panel px-[14px] py-[10px] md:h-screen md:w-[220px] md:self-start md:overflow-y-auto md:border-b-0 md:border-r md:py-[18px]">
+        <div class="mb-2 flex items-center gap-2 px-1.5 md:mb-4 md:pt-0.5">
           <span class="grid size-[30px] place-items-center rounded-[9px] bg-accent text-xs font-extrabold text-white">
             GN
           </span>
           <b class="text-[15px] tracking-[-0.02em]">gnvipi</b>
         </div>
-        <nav class="flex flex-col gap-[3px]">
+        <nav class="flex flex-row gap-1 overflow-x-auto pb-1 md:flex-col md:gap-[3px] md:overflow-visible md:pb-0">
           {NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => (
             <a
               key={item.page}
@@ -80,7 +80,7 @@ export function Shell({
             </a>
           ))}
         </nav>
-        <div class="mt-auto border-t border-line px-1.5 pt-3">
+        <div class="mt-2 border-t border-line px-1.5 pt-2 md:mt-auto md:pt-3">
           <div class="mb-2 min-w-0">
             <div class="truncate text-xs font-semibold" title={displayName}>{displayName}</div>
             <div class="mt-0.5 flex items-center gap-1.5 text-[11px] text-dim">
@@ -91,7 +91,7 @@ export function Shell({
           {onLogout && <button type="button" class="btn w-full" onClick={onLogout}>Sign out</button>}
         </div>
       </aside>
-      <main class="min-w-0 max-w-[1240px] flex-1 px-[26px] pt-[22px] pb-[60px]">{children}</main>
+      <main class="min-w-0 max-w-[1240px] flex-1 px-4 pt-4 pb-[60px] md:px-[26px] md:pt-[22px]">{children}</main>
     </div>
   );
 }

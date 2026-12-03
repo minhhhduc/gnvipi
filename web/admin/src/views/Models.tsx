@@ -321,7 +321,7 @@ export function ModelsView({ user }: { user: AdminUser }) {
                 {tests[provider.id] && <ProviderTestResultBadge result={tests[provider.id]} className="ml-auto max-w-full justify-end" />}
               </div>
               {operator && menu === provider.id && (
-                <div class="absolute right-2 top-10 z-10 w-[150px] rounded-lg border border-line2 bg-panel p-1 shadow-lg">
+                <div class="absolute right-2 top-10 z-10 w-max min-w-[10em] max-w-[16em] rounded-lg border border-line2 bg-panel p-1 shadow-lg">
                   <MenuRow label="Edit provider" onClick={() => { setMenu(null); setEditor({ open: true, provider }); }} />
                   <MenuRow label="Test connection" onClick={() => void runProviderTest(provider)} />
                   <MenuRow label="Delete provider…" danger onClick={() => { setMenu(null); setConfirmDelete(provider); }} />
@@ -383,6 +383,21 @@ function groupModels(models: ManagedModel[]): ModelGroup[] {
   return [...groups.values()];
 }
 
+function matchesKeyRow(row: ManagedModel, keys: ProviderKey[], query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const key = keys.find((item) => item.id === row.key_id);
+  return [row.alias, row.key_name, row.upstream_model, key?.name, key?.secret_last4, key?.owner_id ? "you" : "shared"]
+    .some((value) => (value ?? "").toLowerCase().includes(q));
+}
+
+function matchesModelGroup(group: ModelGroup, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [group.alias, group.upstreamModel, ...group.rows.map((row) => row.key_name)]
+    .some((value) => (value ?? "").toLowerCase().includes(q));
+}
+
 function ProviderKeys({
   provider,
   user,
@@ -409,6 +424,9 @@ function ProviderKeys({
   const [deleteGroup, setDeleteGroup] = useState<ModelGroup | null>(null);
   const [busy, setBusy] = useState(false);
   const [tests, setTests] = useState<Record<string, TestResult>>({});
+  const [modelFilter, setModelFilter] = useState("");
+  const [keyFilters, setKeyFilters] = useState<Record<string, string>>({});
+  const [openKeys, setOpenKeys] = useState<Record<string, boolean>>({});
   const [reveal, setReveal] = useState<{
     key: ProviderKey;
     to: string;
@@ -437,6 +455,7 @@ function ProviderKeys({
   }, [provider.id]);
 
   const groups = groupModels(models);
+  const visibleGroups = groups.filter((group) => matchesModelGroup(group, modelFilter));
   const keyFor = (row: ManagedModel) => keys.find((key) => key.id === row.key_id) ?? null;
 
   const createModel = async (input: CreateModelInput) => {
@@ -527,6 +546,30 @@ function ProviderKeys({
     }
   };
 
+  const setModelHidden = async (group: ModelGroup, hidden: boolean) => {
+    const first = group.rows[0];
+    try {
+      await api(modelsBase, {
+        method: "PUT",
+        body: updateModelPayload({
+          alias: group.alias,
+          fromAlias: group.alias,
+          keyOwnerID: group.keyOwnerID,
+          upstreamModel: group.upstreamModel,
+          hidden,
+          fallbacks: first.fallbacks,
+          fallbackStatuses: first.fallback_statuses,
+          allowShadow: first.allow_shadow,
+          legacyPosition: first.legacy_position,
+        }),
+      });
+      toast(`${hidden ? "Hid" : "Showed"} ${group.alias}`);
+      await load();
+    } catch (err) {
+      toast(`Visibility change failed: ${message(err)}`, "bad");
+    }
+  };
+
   const runTest = async (key: ProviderKey) => {
     try {
       const result = await api<TestResult>(`${keyPath(key)}/test`, { method: "POST", body: {} });
@@ -586,77 +629,119 @@ function ProviderKeys({
         <CardHead title="Models" sub={`${groups.length} models · ${models.length} keys`}>
           <button class="btn btn-primary btn-sm" onClick={() => setModelDialog({ kind: "add" })}>New model</button>
         </CardHead>
+        <div class="border-b border-line px-[15px] py-2">
+          <input
+            class="input h-8 w-full sm:max-w-[20em]"
+            placeholder="Filter models or keys"
+            aria-label="Filter models or keys"
+            value={modelFilter}
+            onInput={(e) => setModelFilter((e.currentTarget as HTMLInputElement).value)}
+          />
+        </div>
         {loading && groups.length === 0 ? (
           <Empty title="Loading…" body="Reading provider models." />
-        ) : groups.length === 0 ? (
-          <Empty title="No models" body="Add a model; its first key is created with it." />
+        ) : visibleGroups.length === 0 ? (
+          <Empty
+            title={groups.length === 0 ? "No models" : "No matches"}
+            body={groups.length === 0 ? "Add a model; its first key is created with it." : "Clear the filter to see every model."}
+          />
         ) : (
           <div class="divide-y divide-line">
-            {groups.map((group) => (
-              <div class="px-[15px] py-3" key={`${group.keyOwnerID ?? ""}|${group.alias}`}>
-                <div class="flex flex-wrap items-center gap-2">
-                  <div class="min-w-0 flex-1">
-                    <div class="mono text-[13px] font-semibold">{group.alias}</div>
-                    <div class="text-[11px] text-dim">
-                      {group.upstreamModel || "—"}
-                      {group.hidden ? " · hidden" : ""} · {group.rows.length} {group.rows.length === 1 ? "key" : "keys"}
-                      {group.keyOwnerID === null ? " · shared" : ""}
-                    </div>
-                  </div>
-                  <button class="btn btn-sm" onClick={() => setModelDialog({ kind: "edit", group })}>Edit model</button>
-                  <button class="btn btn-sm" onClick={() => onCall(group.alias)}>Call</button>
-                  <button class="btn btn-sm btn-danger" onClick={() => setDeleteGroup(group)}>Remove model</button>
-                </div>
-                <div class="mt-2 space-y-1.5">
-                  {group.rows.map((row) => {
-                    const key = keyFor(row);
-                    const reach = key ? keyReach(user, key) : "none";
-                    return (
-                      <div class="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-panel2 px-2.5 py-1.5" key={row.key_id}>
-                        <span class="mono text-[12px]">{key?.name ?? row.key_name}</span>
-                        <span class="text-[11px] text-dim">
-                          {key ? keyCredentialLabel(key) : "No key"}
-                          {key && !key.enabled ? " · disabled" : ""}
-                          {key ? ` · ${keyOwnerLabel(user, key)}` : ""}
-                        </span>
-                        {key && tests[key.id] && <ProviderTestResultBadge result={tests[key.id]} />}
-                        {key && (
-                          <Switch
-                            checked={key.enabled}
-                            disabled={reach !== "full"}
-                            onChange={(v) => void setKeyEnabled(key, v)}
-                            label={`Enable ${key.name}`}
-                          />
-                        )}
-                        {key && isSuperuserLevelRole(user.role) && (
-                          <label class="flex items-center gap-1 text-[11px] text-dim">
-                            <Switch
-                              checked={key.owner_id === null}
-                              onChange={(v) => void setKeyShared(key, v)}
-                              label={`Share ${key.name}`}
-                            />
-                            shared
-                          </label>
-                        )}
-                        <span class="ml-auto flex flex-wrap gap-1.5">
-                          {key && reach === "full" && (
-                            <button class="btn btn-sm" onClick={() => setKeyDialog(key)}>Edit key</button>
-                          )}
-                          {key && reach === "full" && key.has_secret && (
-                            <button class="btn btn-sm" onClick={() => void requestReveal(key)}>Show</button>
-                          )}
-                          {key && reach === "full" && key.auth_scheme !== "none" && (
-                            <button class="btn btn-sm" onClick={() => void runTest(key)}>Test</button>
-                          )}
-                          <button class="btn btn-sm btn-danger" onClick={() => void removeKey(row)}>Remove key</button>
-                        </span>
+            {visibleGroups.map((group) => {
+              const groupKey = `${group.keyOwnerID ?? ""}|${group.alias}`;
+              const filter = keyFilters[groupKey] ?? "";
+              const rows = group.rows.filter((row) => matchesKeyRow(row, keys, filter));
+              const open = openKeys[groupKey] ?? group.rows.length <= 3;
+              return (
+                <div class="px-[15px] py-3" key={groupKey}>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <div class="min-w-0 flex-1">
+                      <div class="mono truncate text-[13px] font-semibold" title={group.alias}>{group.alias}</div>
+                      <div class="text-[11px] text-dim">
+                        {group.upstreamModel || "—"} · {group.rows.length} {group.rows.length === 1 ? "key" : "keys"}
+                        {group.keyOwnerID === null ? " · shared" : ""}
                       </div>
-                    );
-                  })}
-                  <button class="btn btn-sm" onClick={() => setAddKeyGroup(group)}>Add key</button>
+                    </div>
+                    <label class="flex items-center gap-1.5 text-[11px] text-dim">
+                      <Switch checked={group.hidden} onChange={(v) => void setModelHidden(group, v)} label={`Hide ${group.alias}`} />
+                      {group.hidden ? "hidden" : "visible"}
+                    </label>
+                    <button class="btn btn-sm" onClick={() => setOpenKeys((prev) => ({ ...prev, [groupKey]: !open }))}>
+                      {open ? "Hide keys" : `Keys (${group.rows.length})`}
+                    </button>
+                    <button class="btn btn-sm" onClick={() => setModelDialog({ kind: "edit", group })}>Edit model</button>
+                    <button class="btn btn-sm" onClick={() => onCall(group.alias)}>Call</button>
+                    <button class="btn btn-sm btn-danger" onClick={() => setDeleteGroup(group)}>Remove model</button>
+                  </div>
+                  {open && (
+                    <div class="mt-2 rounded-lg border border-line">
+                      {group.rows.length > 5 && (
+                        <div class="border-b border-line p-2">
+                          <input
+                            class="input h-7 w-full"
+                            placeholder={`Filter ${group.rows.length} keys`}
+                            aria-label={`Filter keys for ${group.alias}`}
+                            value={filter}
+                            onInput={(e) => setKeyFilters((prev) => ({ ...prev, [groupKey]: (e.currentTarget as HTMLInputElement).value }))}
+                          />
+                        </div>
+                      )}
+                      <div class="scroll-area max-h-[12em] divide-y divide-line overflow-y-auto">
+                        {rows.map((row) => {
+                          const key = keyFor(row);
+                          const reach = key ? keyReach(user, key) : "none";
+                          return (
+                            <div class="flex flex-wrap items-center gap-2 px-2.5 py-1.5" key={row.key_id}>
+                              <span class="mono max-w-[18em] truncate text-[12px]" title={key?.name ?? row.key_name}>{key?.name ?? row.key_name}</span>
+                              <span class="text-[11px] text-dim">
+                                {key ? keyCredentialLabel(key) : "No key"}
+                                {key && !key.enabled ? " · disabled" : ""}
+                                {key ? ` · ${keyOwnerLabel(user, key)}` : ""}
+                              </span>
+                              {key && tests[key.id] && <ProviderTestResultBadge result={tests[key.id]} />}
+                              {key && (
+                                <Switch
+                                  checked={key.enabled}
+                                  disabled={reach !== "full"}
+                                  onChange={(v) => void setKeyEnabled(key, v)}
+                                  label={`Enable ${key.name}`}
+                                />
+                              )}
+                              {key && isSuperuserLevelRole(user.role) && (
+                                <label class="flex items-center gap-1 text-[11px] text-dim">
+                                  <Switch
+                                    checked={key.owner_id === null}
+                                    onChange={(v) => void setKeyShared(key, v)}
+                                    label={`Share ${key.name}`}
+                                  />
+                                  shared
+                                </label>
+                              )}
+                              <span class="ml-auto flex flex-wrap justify-end gap-1.5">
+                                {key && reach === "full" && (
+                                  <button class="btn btn-sm" onClick={() => setKeyDialog(key)}>Edit key</button>
+                                )}
+                                {key && reach === "full" && key.has_secret && (
+                                  <button class="btn btn-sm" onClick={() => void requestReveal(key)}>Show</button>
+                                )}
+                                {key && reach === "full" && key.auth_scheme !== "none" && (
+                                  <button class="btn btn-sm" onClick={() => void runTest(key)}>Test</button>
+                                )}
+                                <button class="btn btn-sm btn-danger" onClick={() => void removeKey(row)}>Remove key</button>
+                              </span>
+                            </div>
+                          );
+                        })}
+                        {rows.length === 0 && <div class="p-2 text-[11px] text-dim">No keys match.</div>}
+                      </div>
+                      <div class="border-t border-line p-2">
+                        <button class="btn btn-sm" onClick={() => setAddKeyGroup(group)}>Add key</button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </Card>
