@@ -5,12 +5,11 @@ import (
 	"testing"
 )
 
-// TestPublicModelIDIsStable pins the derived id. Clients paste this value into
-// their configuration, so a new algorithm would break every existing caller:
-// the golden string is the compatibility contract, not an implementation detail.
+// TestPublicModelIDIsStable pins the readable shared name: clients paste this
+// value into their configuration, so the shape is the compatibility contract.
 func TestPublicModelIDIsStable(t *testing.T) {
-	if got := PublicModelID("p1", "m/1"); got != "nbyemxqy6utyviyf47wvomo7ao" {
-		t.Fatalf("PublicModelID(p1, m/1) = %q, want the pinned id", got)
+	if got := PublicModelID("p1", "m/1"); got != "shared/p1/m/1" {
+		t.Fatalf("PublicModelID(p1, m/1) = %q, want shared/p1/m/1", got)
 	}
 	if PublicModelID("p1", "m/1") == PublicModelID("p2", "m/1") {
 		t.Fatal("the same alias on two providers must not share an id")

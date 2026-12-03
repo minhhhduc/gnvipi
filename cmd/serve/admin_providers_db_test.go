@@ -513,11 +513,11 @@ func TestDBAdminUsers_LastOwnerConcurrentDemotions(t *testing.T) {
 	}
 }
 
-// TestDBAdminProviders_SharedKeyModelsAreOpaque pins the shared-key contract on
-// the console: a caller selects a shared mapping by the id the gateway derives,
-// and the operator's alias and upstream model never reach the response. The
-// owner still reads the mapping as written.
-func TestDBAdminProviders_SharedKeyModelsAreOpaque(t *testing.T) {
+// TestDBAdminProviders_SharedKeyModelsAreNamespaced pins the shared-key
+// contract on the console: a caller selects a shared mapping as
+// shared/{provider}/{alias}, and the operator's upstream model never reaches
+// the response. The owner still reads the mapping as written.
+func TestDBAdminProviders_SharedKeyModelsAreNamespaced(t *testing.T) {
 	h := newDBAdminHarness(t)
 	const providerID = "shared-opaque"
 	createDBProvider(t, h, gin.H{
@@ -547,13 +547,13 @@ func TestDBAdminProviders_SharedKeyModelsAreOpaque(t *testing.T) {
 	}
 	entry, _ := models[0].(map[string]any)
 	if want := providerstore.PublicModelID(providerID, "operator-alias"); entry["alias"] != want {
-		t.Fatalf("user alias = %v, want the derived id %q", entry["alias"], want)
+		t.Fatalf("user alias = %v, want the shared name %q", entry["alias"], want)
 	}
 	if upstream, _ := entry["upstream_model"].(string); upstream != "" {
 		t.Fatalf("user upstream_model = %q, want empty so the operator's upstream stays unsaid", upstream)
 	}
-	if bytes.Contains(res.Body.Bytes(), []byte("operator-alias")) || bytes.Contains(res.Body.Bytes(), []byte("operator-upstream")) {
-		t.Fatalf("user provider view leaks the shared mapping's configuration: %s", res.Body.String())
+	if bytes.Contains(res.Body.Bytes(), []byte("operator-upstream")) {
+		t.Fatalf("user provider view leaks the shared mapping's upstream: %s", res.Body.String())
 	}
 
 	res = makeRequest(t, h.engine, http.MethodGet, providersAPIPath(providerID), nil, bearer(h.token))

@@ -47,7 +47,7 @@ func TestAccountViewPerUserIsolation(t *testing.T) {
 		t.Fatal("u2 view is not isolated to its own keys")
 	}
 	for _, view := range []*accountView{u1, u2} {
-		if !view.contains("shared") || !view.contains("fam/*") || !view.contains("fam/child") {
+		if !view.contains("shared/p1/shared") || !view.contains("fam/*") || !view.contains("fam/child") {
 			t.Fatal("shared mappings missing from account view")
 		}
 	}
@@ -124,10 +124,10 @@ func TestAccountViewTyped404OnlyForPreviouslyMappedAliases(t *testing.T) {
 
 func TestAccountViewVersionInvalidationAndTyped404(t *testing.T) {
 	router := routerFor(t, viewRows(), StoreOptions{})
-	if _, err := router.Resolve(context.Background(), "u1", "shared", "openai-chat"); err != nil {
+	if _, err := router.Resolve(context.Background(), "u1", "shared/p1/shared", "openai-chat"); err != nil {
 		t.Fatalf("initial resolve: %v", err)
 	}
-	if !router.accountView(router.store.Current(), "u1").contains("shared") {
+	if !router.accountView(router.store.Current(), "u1").contains("shared/p1/shared") {
 		t.Fatal("version 1 view is missing the alias")
 	}
 
@@ -143,7 +143,7 @@ func TestAccountViewVersionInvalidationAndTyped404(t *testing.T) {
 	next := mustBuildSnapshot(t, rows, 2, BuildOptions{Now: fixedNow})
 	router.store.current.Store(next)
 
-	_, err := router.Resolve(context.Background(), "u1", "shared", "openai-chat")
+	_, err := router.Resolve(context.Background(), "u1", "shared/p1/shared", "openai-chat")
 	if !errors.Is(err, ErrModelNotAvailable) || !errors.Is(err, ErrModelNotFound) {
 		t.Fatalf("stale alias error = %v, want ErrModelNotAvailable matching ErrModelNotFound", err)
 	}
@@ -154,15 +154,15 @@ func TestAccountViewVersionInvalidationAndTyped404(t *testing.T) {
 		t.Fatalf("status = %d, want 404", StatusForError(err))
 	}
 	view := router.accountView(next, "u1")
-	if view.contains("shared") {
+	if view.contains("shared/p1/shared") {
 		t.Fatal("new version view still contains the removed alias")
 	}
-	if _, ok := view.retiredKey("shared"); ok {
+	if _, ok := view.retiredKey("shared/p1/shared"); ok {
 		t.Fatal("typed 404 did not lazily drop the retired alias")
 	}
 
 	// Once the retired alias is consumed, the same request is a plain 404.
-	_, again := router.Resolve(context.Background(), "u1", "shared", "openai-chat")
+	_, again := router.Resolve(context.Background(), "u1", "shared/p1/shared", "openai-chat")
 	if !errors.Is(again, ErrModelNotFound) || errors.Is(again, ErrModelNotAvailable) {
 		t.Fatalf("repeat error = %v, want plain ErrModelNotFound", again)
 	}
