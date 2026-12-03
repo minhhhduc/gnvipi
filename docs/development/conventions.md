@@ -65,4 +65,9 @@ passes locally on Windows only is still not green until all three pass.
   `feat/<n>-slug`, `fix/<n>-slug` or `docs/<n>-slug`.
 - Never force-push, never push to `main` directly, never commit secrets,
   binaries, logs or `runs/` artifacts.
-- Stage files explicitly; review `git diff --cached` before committing.
+- Stage files explicitly; review `git diff --cached` before committing.- Archive branches use `legacy/<name>`, are covered by a branch ruleset
+  (no deletion, no force-push) **before** anything is pushed to them, and keep
+  the tree they are meant to preserve.
+- Temporary agent/worktree branches (`worktree-agent-*`) are deleted in the same
+  task that created them; leaving a branch or a `.claude/worktrees/` entry behind
+  is an incomplete task.
