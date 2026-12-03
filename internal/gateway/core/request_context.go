@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"github.com/minhhhduc/gnvipi/internal/gateway/gwerr"
 	"github.com/minhhhduc/gnvipi/internal/gateway/ir"
 	"github.com/minhhhduc/gnvipi/internal/provider/nvidia"
 )
@@ -83,6 +86,11 @@ type Completion struct {
 	Duration time.Duration
 	TTFB     time.Duration
 	Err      error
+	// ClientCanceled reports that the inbound request context was canceled
+	// before completion: the caller walked away, so the gateway neither failed
+	// nor answered. A client abort is not a gateway error, but it is still
+	// recorded because an abort during an upstream stall is a signal.
+	ClientCanceled bool
 }
 
 // Recorder consumes normalized usage, without inspecting response bytes.
@@ -159,6 +167,10 @@ func (r *RequestContext) Complete(usage ir.Usage, err error) bool {
 	if err == nil {
 		err = r.ctx.Err()
 	}
+	// Only a cancellation that came from the inbound request context is a
+	// client abort. A handler-supplied context.Canceled is an error in its own
+	// right and keeps counting as one.
+	clientCanceled := r.ctx != nil && errors.Is(r.ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled)
 	r.completed = true
 	request := &RequestContext{
 		ID: r.ID, InboundProtocol: r.InboundProtocol, ClientModel: r.ClientModel,
@@ -167,7 +179,10 @@ func (r *RequestContext) Complete(usage ir.Usage, err error) bool {
 		UpstreamProtocol: r.UpstreamProtocol, Start: r.Start, FirstByte: r.FirstByte,
 		Stream: r.Stream,
 	}
-	completion := &Completion{Request: request, Usage: usage, Duration: max(time.Since(r.Start), 0), Err: err}
+	completion := &Completion{
+		Request: request, Usage: usage, Duration: max(time.Since(r.Start), 0),
+		Err: err, ClientCanceled: clientCanceled,
+	}
 	if !r.FirstByte.IsZero() {
 		completion.TTFB = max(r.FirstByte.Sub(r.Start), 0)
 	}
@@ -181,9 +196,51 @@ func (r *RequestContext) Complete(usage ir.Usage, err error) bool {
 }
 
 // DefaultRecorder keeps the existing dashboard accounting and adds one
-// escaped JSON access line. Raw errors, payloads and credentials are not logged.
-// The existing collector's success/error accounting semantics are preserved.
+// escaped JSON access line. Payloads, credentials and raw upstream bodies are
+// never logged: a failure contributes only its normalized kind, the upstream
+// status and a scrubbed, bounded message.
 type DefaultRecorder struct{}
+
+// maxAccessLogMessage bounds the scrubbed failure message so one access line
+// stays small no matter what an upstream returned.
+const maxAccessLogMessage = 300
+
+// failureDetail is the failure classification appended to the access line.
+type failureDetail struct {
+	Kind           string
+	UpstreamStatus int
+	Message        string
+}
+
+// describeFailure classifies err for the access log. Normalized errors keep
+// their kind, upstream status and scrubbed message; transport errors are
+// classified from the error itself. Either way the text passes through the
+// redactor and is truncated.
+func describeFailure(err error) failureDetail {
+	var normalized *gwerr.Error
+	if errors.As(err, &normalized) {
+		return failureDetail{
+			Kind:           string(normalized.Kind),
+			UpstreamStatus: normalized.UpstreamStatus,
+			Message:        truncateLogMessage(normalized.ScrubbedMessage()),
+		}
+	}
+	return failureDetail{
+		Kind:    string(gwerr.KindFromErr(err)),
+		Message: truncateLogMessage(gwerr.Scrub(err.Error())),
+	}
+}
+
+func truncateLogMessage(s string) string {
+	if len(s) <= maxAccessLogMessage {
+		return s
+	}
+	cut := maxAccessLogMessage
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
+}
 
 func (DefaultRecorder) Record(c *Completion) {
 	r := c.Request
@@ -191,10 +248,19 @@ func (DefaultRecorder) Record(c *Completion) {
 	if model == "" {
 		model = r.UpstreamModel
 	}
+	// A client abort is not a gateway failure: the caller walked away before
+	// the gateway could answer, so it stays out of the error counters. It is
+	// still on the access line, where an abort during an upstream stall is a
+	// signal rather than an error.
+	isErr := c.Err != nil && !c.ClientCanceled
+	var detail failureDetail
+	if isErr {
+		detail = describeFailure(c.Err)
+	}
 	nvidia.GlobalStats.ObserveMeta(
 		nvidia.EventMeta{RequestID: r.ID, UserID: r.UserID, KeyID: r.KeyID, ProviderID: r.ResolvedProvider},
 		model, uint64(max(c.Usage.InputTokens, 0)), uint64(max(c.Usage.OutputTokens, 0)),
-		c.Duration, c.TTFB, r.Stream, c.Err != nil)
+		c.Duration, c.TTFB, r.Stream, isErr)
 	line, err := json.Marshal(struct {
 		RequestID        string      `json:"request_id"`
 		UserID           string      `json:"user_id,omitempty"`
@@ -209,8 +275,13 @@ func (DefaultRecorder) Record(c *Completion) {
 		TTFBMS           int64       `json:"ttfb_ms"`
 		Usage            ir.Usage    `json:"usage"`
 		Error            bool        `json:"error"`
+		ClientCanceled   bool        `json:"client_canceled,omitempty"`
+		ErrorKind        string      `json:"error_kind,omitempty"`
+		UpstreamStatus   int         `json:"upstream_status,omitempty"`
+		ErrorMessage     string      `json:"error_message,omitempty"`
 	}{r.ID, r.UserID, r.KeyID, r.InboundProtocol, r.ClientModel, r.ResolvedProvider, r.UpstreamModel,
-		r.UpstreamProtocol, r.Stream, c.Duration.Milliseconds(), c.TTFB.Milliseconds(), c.Usage, c.Err != nil})
+		r.UpstreamProtocol, r.Stream, c.Duration.Milliseconds(), c.TTFB.Milliseconds(), c.Usage, isErr,
+		c.ClientCanceled, detail.Kind, detail.UpstreamStatus, detail.Message})
 	if err != nil {
 		log.Print("gateway access log: JSON encoding failed")
 		return
