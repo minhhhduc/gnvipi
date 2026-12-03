@@ -15,6 +15,11 @@ This release marks the evolution of `gnvipi` from a specialized NVIDIA Playgroun
   with `client_canceled` and no longer increments the error counters; a
   handler-supplied `context.Canceled` without a cancelled inbound context still
   counts as an error.
+- **Tool results carrying images (#486):** An Anthropic `tool_result` with an
+  image no longer fails a Chat upstream with `image content is not valid for
+  this role`. The tool message keeps the text (with an `[image: <media type>]`
+  marker) and the images follow in one labelled user message, so a Claude Code
+  session that read a screenshot stays usable instead of failing forever.
 - **Dependency advisories:** bump `github.com/gobwas/ws` to v1.5.0
   (GO-2026-6940, unbounded frame allocation) and `github.com/gorilla/websocket`
   to the fixed revision (GO-2026-6278, weak mask-key PRNG). `govulncheck` is
