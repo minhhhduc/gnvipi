@@ -1,0 +1,73 @@
+name: Deploy Cloudflare
+
+# Manual deploy of the Workers + Containers target. Requires Workers Paid and
+# the `cloudflare` GitHub environment to hold the secrets listed in
+# docs/cloudflare.md. Nothing here is hardcoded: account, token and every
+# GNVIPI_* value come from the environment.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloudflare
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy worker and container
+    runs-on: ubuntu-latest
+    environment: cloudflare
+    defaults:
+      run:
+        working-directory: deploy/cloudflare
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      GNVIPI_MASTER_KEY: ${{ secrets.GNVIPI_MASTER_KEY }}
+      GNVIPI_MASTER_KEY_VERSION: ${{ secrets.GNVIPI_MASTER_KEY_VERSION }}
+      GNVIPI_ROOT_PASSWORD: ${{ secrets.GNVIPI_ROOT_PASSWORD }}
+      GNVIPI_ROOT_EMAIL: ${{ secrets.GNVIPI_ROOT_EMAIL }}
+      GNVIPI_DATABASE_URL: ${{ secrets.GNVIPI_DATABASE_URL }}
+      GNVIPI_PUBLIC_URL: ${{ secrets.GNVIPI_PUBLIC_URL }}
+      GNVIPI_DB_MAX_CONNS: ${{ secrets.GNVIPI_DB_MAX_CONNS }}
+      GNVIPI_TRUSTED_PROXIES: ${{ secrets.GNVIPI_TRUSTED_PROXIES }}
+      GNVIPI_PASSWORD_PEPPER: ${{ secrets.GNVIPI_PASSWORD_PEPPER }}
+      GNVIPI_SMTP_HOST: ${{ secrets.GNVIPI_SMTP_HOST }}
+      GNVIPI_SMTP_PORT: ${{ secrets.GNVIPI_SMTP_PORT }}
+      GNVIPI_SMTP_USER: ${{ secrets.GNVIPI_SMTP_USER }}
+      GNVIPI_SMTP_PASSWORD: ${{ secrets.GNVIPI_SMTP_PASSWORD }}
+      GNVIPI_SMTP_FROM: ${{ secrets.GNVIPI_SMTP_FROM }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: deploy/cloudflare/package-lock.json
+
+      - name: Install Wrangler
+        run: npm ci --no-audit --no-fund
+
+      - name: Sync Worker secrets
+        # Only non-empty values are pushed, so an unset GitHub secret never
+        # clears a value that is already configured on the Worker.
+        run: |
+          set -eu
+          for name in \
+            GNVIPI_MASTER_KEY GNVIPI_MASTER_KEY_VERSION GNVIPI_ROOT_PASSWORD \
+            GNVIPI_ROOT_EMAIL GNVIPI_DATABASE_URL GNVIPI_PUBLIC_URL \
+            GNVIPI_DB_MAX_CONNS GNVIPI_TRUSTED_PROXIES GNVIPI_PASSWORD_PEPPER \
+            GNVIPI_SMTP_HOST GNVIPI_SMTP_PORT GNVIPI_SMTP_USER \
+            GNVIPI_SMTP_PASSWORD GNVIPI_SMTP_FROM; do
+            value="${!name:-}"
+            if [ -n "${value}" ]; then
+              printf '%s' "${value}" | npx wrangler secret put "${name}" --config wrangler.jsonc
+            fi
+          done
+
+      - name: Deploy
+        run: npx wrangler deploy --config wrangler.jsonc

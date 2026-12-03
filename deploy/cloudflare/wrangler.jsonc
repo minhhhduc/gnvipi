@@ -1,0 +1,41 @@
+{
+	// Cloudflare Workers + Containers deployment for the gnvipi gateway.
+	// Secrets are never stored here: `wrangler secret put` (or the
+	// Deploy Cloudflare workflow) supplies every GNVIPI_* value at runtime.
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "gnvipi-gateway",
+	"main": "src/index.js",
+	"compatibility_date": "2026-12-03",
+	"upload_source_maps": false,
+	"observability": {
+		"enabled": true
+	},
+	// One Durable Object ("gateway") owns one container, so a single gateway
+	// instance serves every request and keeps its in-memory stats coherent.
+	"containers": [
+		{
+			"class_name": "GatewayContainer",
+			"scheduling_policy": "durable_object",
+			"images": {
+				"base": {
+					"dockerfile": "../../Dockerfile",
+					"build_context": "../.."
+				}
+			}
+		}
+	],
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "GATEWAY_CONTAINER",
+				"class_name": "GatewayContainer"
+			}
+		]
+	},
+	"exports": {
+		"GatewayContainer": {
+			"type": "durable-object",
+			"storage": "sqlite"
+		}
+	}
+}

@@ -622,7 +622,29 @@ func adminRequestOriginWithProxies(r *http.Request, trusted clientIPResolver) (s
 	if adminTLSRequestWithProxies(r, trusted) {
 		scheme = "https"
 	}
-	return adminOrigin(scheme + "://" + r.Host)
+	return adminOrigin(scheme + "://" + adminOriginHost(r, trusted))
+}
+
+// adminOriginHost is the host this listener treats as its own. A trusted
+// proxy that rewrites Host (Cloudflare Containers, some load balancers) sends
+// the client-visible host in X-Forwarded-Host. Exactly one non-empty value is
+// honoured, and only from a trusted peer, mirroring X-Forwarded-Proto's rule;
+// everything else falls back to r.Host so an untrusted caller cannot move the
+// origin check to a host it controls.
+func adminOriginHost(r *http.Request, trusted clientIPResolver) string {
+	peer, ok := parseRequestIP(r.RemoteAddr)
+	if !ok || !trusted.isTrusted(peer) {
+		return r.Host
+	}
+	values := r.Header.Values("X-Forwarded-Host")
+	if len(values) != 1 {
+		return r.Host
+	}
+	host := strings.TrimSpace(values[0])
+	if host == "" {
+		return r.Host
+	}
+	return host
 }
 
 func adminIdentityOf(c *gin.Context) *adminIdentity {

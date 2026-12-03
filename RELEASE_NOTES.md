@@ -55,6 +55,14 @@ This release marks the evolution of `gnvipi` from a specialized NVIDIA Playgroun
   folded to fit OpenAI's 64-character `user` limit.
 
 
+## Deployment
+
+- **Cloudflare Workers + Containers (#494):** `deploy/cloudflare/` runs the
+  existing image in a single Durable Object container behind a Worker, with
+  every secret supplied at runtime (`wrangler secret put` or the Deploy
+  Cloudflare workflow). The admin origin check now honours `X-Forwarded-Host`
+  from a trusted peer, so the console works behind a Host-rewriting proxy.
+
 ## Highlights & Key Capabilities
 
 - **Universal Translation Matrix:** Full bidirectional translation across all 3 primary LLM wire protocols: **OpenAI Chat Completions**, **Anthropic Messages**, and **OpenAI Responses** (9 protocol combinations in both non-streaming JSON and Server-Sent Events streaming).

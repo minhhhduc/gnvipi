@@ -267,11 +267,7 @@ func adminSameOriginWithProxies(r *http.Request, trusted clientIPResolver) bool 
 	if sites, present := r.Header["Sec-Fetch-Site"]; present && (len(sites) != 1 || sites[0] != "same-origin") {
 		return false
 	}
-	scheme := "http"
-	if adminTLSRequestWithProxies(r, trusted) {
-		scheme = "https"
-	}
-	target, validTarget := adminOrigin(scheme + "://" + r.Host)
+	target, validTarget := adminRequestOriginWithProxies(r, trusted)
 	if !validTarget {
 		return false
 	}

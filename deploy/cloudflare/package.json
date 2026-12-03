@@ -1,0 +1,12 @@
+{
+	"name": "gnvipi-cloudflare",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"deploy": "wrangler deploy --config wrangler.jsonc",
+		"dev": "wrangler dev --config wrangler.jsonc"
+	},
+	"devDependencies": {
+		"wrangler": "^4.170.0"
+	}
+}
