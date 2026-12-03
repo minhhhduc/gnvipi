@@ -29,7 +29,7 @@ type Route struct {
 
 // Router resolves aliases against a Store's published snapshot. It never
 // routes across users: personal candidates are selected only for their owner,
-// and shared candidates only exist for auth_scheme none.
+// while shared candidates serve every account.
 type Router struct {
 	store *Store
 	audit AuditFunc
@@ -181,7 +181,7 @@ func appendFallbacks(snapshot *Snapshot, userID string, aliases []string, chain 
 }
 
 // selectPrimary implements the normative precedence: personal exact, personal
-// wildcard (longest prefix), shared none exact, shared none wildcard. exactOnly
+// wildcard (longest prefix), shared exact, shared wildcard. exactOnly
 // is used for fallback aliases, which never match wildcards. A tier can yield
 // several candidates; all of them are tried before the next tier or fallback.
 func selectPrimary(snapshot *Snapshot, userID, model string) ([]selected, error) {

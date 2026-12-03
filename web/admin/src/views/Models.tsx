@@ -1,29 +1,24 @@
-import { Fragment } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../lib/api";
 import { isSuperuserLevelRole, type AdminUser } from "../lib/auth";
-import type { KeyModel, ModelInfo, ModelsResponse, NvidiaRescanResult, Provider, ProviderKey, TestResult } from "../lib/types";
-import { buildUpstreamModel } from "../lib/helpers";
-import { dateLabel, message } from "../lib/admin";
+import type { ModelInfo, ModelsResponse, NvidiaRescanResult, Provider, ProviderKey, TestResult } from "../lib/types";
+import { message } from "../lib/admin";
 import {
-  canDeleteKey,
-  canEditKey,
-  canEditKeyModels,
   canManageProviders,
-  canTestKey,
-  canToggleKey,
   copyBaseUrl,
   keyCreatePayload,
   keyCredentialLabel,
-  keyDisablePayload,
-  keyModelsPayload,
-  keyOwnerLabel,
   keyReach,
   keyUpdatePayload,
-  modelChoices,
+  createModelPayload,
+  deleteModelPayload,
+  managedModelDeletePayload,
   parseKeyList,
-  parseKeyModels,
-  toggleKeyModel,
+  parseManagedModels,
+  updateModelPayload,
+  type CreateModelInput,
+  type ManagedModel,
+  type ModelFields,
 } from "../lib/keys";
 import {
   BaseUrlLine,
@@ -32,7 +27,6 @@ import {
   Dialog,
   Empty,
   IconDots,
-  IconX,
   PageHeader,
   Switch,
   useUi,
@@ -41,12 +35,6 @@ import { useGateway } from "../lib/context";
 import { HealthPill } from "../components/Shell";
 import { ModelApiGuide } from "../components/ApiGuide";
 import { formatProviderTestResult, ProviderEditor, ProviderTestResultBadge } from "../components/ProviderEditor";
-
-type KeyDialogState =
-  | { kind: "create" }
-  | { kind: "edit"; key: ProviderKey }
-  | { kind: "delete"; key: ProviderKey }
-  | null;
 
 /** Superuser/admin-only trigger for a live Playground catalog rescan. */
 export function NvidiaRescanButton({ role, busy, onClick }: { role: string; busy: boolean; onClick: () => void }) {
@@ -260,7 +248,7 @@ export function ModelsView({ user }: { user: AdminUser }) {
 
   return (
     <>
-      <PageHeader title="Models" sub="Providers, their API keys and per-key model selection">
+      <PageHeader title="Models" sub="Providers, their models and the key each model uses">
         <HealthPill />
         <span class="text-xs text-dim">{providers.length} providers</span>
         <button class="btn" onClick={() => setCallModel("automode")}>Call API</button>
@@ -325,8 +313,8 @@ export function ModelsView({ user }: { user: AdminUser }) {
                 </div>
               )}
               <div class="mt-2 flex flex-wrap items-center gap-1.5">
-                <button class="btn btn-sm" onClick={() => setSelectedID(provider.id)}>Manage keys</button>
-                <span class="text-[11px] text-dim">{(provider.models || []).length} model aliases</span>
+                <button class="btn btn-sm" onClick={() => setSelectedID(provider.id)}>Manage models</button>
+                <span class="text-[11px] text-dim">{(provider.models || []).length} models</span>
                 {operator && <Switch checked={!!provider.enabled} onChange={(v) => void toggleProvider(provider, v)} label={`Enable ${provider.id}`} />}
                 {tests[provider.id] && <ProviderTestResultBadge result={tests[provider.id]} className="ml-auto max-w-full justify-end" />}
               </div>
@@ -365,6 +353,34 @@ export function ModelsView({ user }: { user: AdminUser }) {
   );
 }
 
+interface ModelGroup {
+  alias: string;
+  upstreamModel: string;
+  hidden: boolean;
+  keyOwnerID: string | null;
+  rows: ManagedModel[];
+}
+
+function groupModels(models: ManagedModel[]): ModelGroup[] {
+  const groups = new Map<string, ModelGroup>();
+  for (const row of models) {
+    const key = `${row.key_owner_id ?? ""}|${row.alias}`;
+    const group = groups.get(key);
+    if (group) {
+      group.rows.push(row);
+    } else {
+      groups.set(key, {
+        alias: row.alias,
+        upstreamModel: row.upstream_model,
+        hidden: row.hidden,
+        keyOwnerID: row.key_owner_id,
+        rows: [row],
+      });
+    }
+  }
+  return [...groups.values()];
+}
+
 function ProviderKeys({
   provider,
   user,
@@ -380,15 +396,17 @@ function ProviderKeys({
 }) {
   const { toast, setBanner } = useUi();
   const base = `/admin/api/providers/${encodeURIComponent(provider.id)}/keys`;
+  const modelsBase = `/admin/api/providers/${encodeURIComponent(provider.id)}/models`;
   const keyPath = (key: ProviderKey) => `${base}/${encodeURIComponent(key.id)}`;
   const [keys, setKeys] = useState<ProviderKey[]>([]);
+  const [models, setModels] = useState<ManagedModel[]>([]);
   const [loading, setLoading] = useState(true);
-  const [dialog, setDialog] = useState<KeyDialogState>(null);
+  const [keyDialog, setKeyDialog] = useState<ProviderKey | null>(null);
+  const [modelDialog, setModelDialog] = useState<{ kind: "add" } | { kind: "edit"; group: ModelGroup } | null>(null);
+  const [addKeyGroup, setAddKeyGroup] = useState<ModelGroup | null>(null);
+  const [deleteGroup, setDeleteGroup] = useState<ModelGroup | null>(null);
   const [busy, setBusy] = useState(false);
   const [tests, setTests] = useState<Record<string, TestResult>>({});
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [keyModels, setKeyModels] = useState<Record<string, KeyModel[]>>({});
-  const [modelsLoading, setModelsLoading] = useState<string | null>(null);
   const [reveal, setReveal] = useState<{
     key: ProviderKey;
     to: string;
@@ -401,10 +419,12 @@ function ProviderKeys({
   const load = async () => {
     setLoading(true);
     try {
-      setKeys(parseKeyList(await api<unknown>(base)));
+      const [keyBody, modelBody] = await Promise.all([api<unknown>(base), api<unknown>(modelsBase)]);
+      setKeys(parseKeyList(keyBody));
+      setModels(parseManagedModels(modelBody));
       setBanner(null, undefined, `keys:${provider.id}`);
     } catch (err) {
-      setBanner(`Keys unavailable: ${message(err)}`, () => void load(), `keys:${provider.id}`);
+      setBanner(`Provider configuration unavailable: ${message(err)}`, () => void load(), `keys:${provider.id}`);
     } finally {
       setLoading(false);
     }
@@ -413,6 +433,76 @@ function ProviderKeys({
   useEffect(() => {
     void load();
   }, [provider.id]);
+
+  const groups = groupModels(models);
+  const keyFor = (row: ManagedModel) => keys.find((key) => key.id === row.key_id) ?? null;
+
+  const createModel = async (input: CreateModelInput) => {
+    try {
+      await api(modelsBase, { method: "POST", body: createModelPayload(input) });
+      toast(`Added model ${input.alias.trim()}`);
+      await load();
+    } catch (err) {
+      toast(`Model create failed: ${message(err)}`, "bad");
+    }
+  };
+
+  const updateModel = async (group: ModelGroup, input: ModelFields) => {
+    try {
+      await api(modelsBase, {
+        method: "PUT",
+        body: updateModelPayload({ ...input, fromAlias: group.alias, keyOwnerID: group.keyOwnerID }),
+      });
+      toast(`Saved ${input.alias.trim()}`);
+      await load();
+    } catch (err) {
+      toast(`Model save failed: ${message(err)}`, "bad");
+    }
+  };
+
+  const addKey = async (group: ModelGroup, input: CreateModelInput) => {
+    try {
+      await api(modelsBase, {
+        method: "POST",
+        body: createModelPayload({
+          ...input,
+          alias: group.alias,
+          upstreamModel: group.upstreamModel,
+          hidden: group.hidden,
+          shared: group.keyOwnerID === null,
+        }),
+      });
+      toast(`Added key to ${group.alias}`);
+      await load();
+    } catch (err) {
+      toast(`Key add failed: ${message(err)}`, "bad");
+    }
+  };
+
+  const removeKey = async (row: ManagedModel) => {
+    try {
+      await api(modelsBase, { method: "DELETE", body: managedModelDeletePayload(row.key_id, row.alias) });
+      toast(`Removed key from ${row.alias}`);
+      await load();
+    } catch (err) {
+      toast(`Remove key failed: ${message(err)}`, "bad");
+    }
+  };
+
+  const removeModel = async () => {
+    if (!deleteGroup) return;
+    setBusy(true);
+    try {
+      await api(modelsBase, { method: "DELETE", body: deleteModelPayload(deleteGroup.alias, deleteGroup.keyOwnerID) });
+      toast(`Removed model ${deleteGroup.alias}`);
+      setDeleteGroup(null);
+      await load();
+    } catch (err) {
+      toast(`Remove model failed: ${message(err)}`, "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const runTest = async (key: ProviderKey) => {
     try {
@@ -427,41 +517,6 @@ function ProviderKeys({
       const result: TestResult = { ok: false, status: "error", error: message(err) };
       setTests((prev) => ({ ...prev, [key.id]: result }));
       setBanner(`Key test failed: ${key.name}: ${formatProviderTestResult(result)}`, () => void runTest(key), `key-test:${key.id}`);
-    }
-  };
-
-  /** An admin may only disable a foreign key; everyone else toggles their own. */
-  const setKeyEnabled = async (key: ProviderKey, enabled: boolean) => {
-    const reach = keyReach(user, key);
-    if (!canToggleKey(reach)) return;
-    try {
-      await api(keyPath(key), {
-        method: "PUT",
-        body: reach === "full" ? { enabled } : keyDisablePayload(),
-      });
-      toast(`${enabled ? "Enabled" : "Disabled"} ${key.name}`);
-      await load();
-    } catch (err) {
-      toast(`Update failed: ${message(err)}`, "bad");
-    }
-  };
-
-  const loadModels = async (key: ProviderKey) => {
-    if (expanded === key.id) {
-      setExpanded(null);
-      return;
-    }
-    setExpanded(key.id);
-    if (keyModels[key.id]) return;
-    setModelsLoading(key.id);
-    try {
-      const body = await api<unknown>(`${keyPath(key)}/models`);
-      setKeyModels((prev) => ({ ...prev, [key.id]: parseKeyModels(body) }));
-    } catch (err) {
-      toast(`Models unavailable: ${message(err)}`, "bad");
-      setExpanded(null);
-    } finally {
-      setModelsLoading(null);
     }
   };
 
@@ -492,24 +547,9 @@ function ProviderKeys({
     }
   };
 
-  const deleteKey = async () => {
-    if (dialog?.kind !== "delete") return;
-    setBusy(true);
-    try {
-      await api(keyPath(dialog.key), { method: "DELETE" });
-      toast(`Deleted key ${dialog.key.name}`);
-      setDialog(null);
-      await load();
-    } catch (err) {
-      toast(`Delete failed: ${message(err)}`, "bad");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <>
-      <PageHeader title={provider.name} sub={`API keys · ${provider.id}`}>
+      <PageHeader title={provider.name} sub={`Provider → model → key · ${provider.id}`}>
         <HealthPill />
         <button class="btn" onClick={onBack}>All providers</button>
       </PageHeader>
@@ -520,104 +560,109 @@ function ProviderKeys({
       )}
 
       <Card>
-        <CardHead title="API keys" sub={`${keys.length} keys`}>
-          <button class="btn btn-primary btn-sm" onClick={() => setDialog({ kind: "create" })}>New key</button>
+        <CardHead title="Models" sub={`${groups.length} models · ${models.length} keys`}>
+          <button class="btn btn-primary btn-sm" onClick={() => setModelDialog({ kind: "add" })}>New model</button>
         </CardHead>
-        {loading && keys.length === 0 ? (
-          <Empty title="Loading…" body="Reading provider keys." />
-        ) : keys.length === 0 ? (
-          <Empty title="No keys" body="Add a key to route this provider's models for an account." />
+        {loading && groups.length === 0 ? (
+          <Empty title="Loading…" body="Reading provider models." />
+        ) : groups.length === 0 ? (
+          <Empty title="No models" body="Add a model; its first key is created with it." />
         ) : (
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Key</th>
-                <th>Auth</th>
-                <th>Credential</th>
-                <th>Status</th>
-                <th>Created</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {keys.map((key) => {
-                const reach = keyReach(user, key);
-                const canToggle = canToggleKey(reach);
-                return (
-                  <Fragment key={key.id}>
-                    <tr>
-                      <td>
-                        <div class="font-semibold">{key.name}</div>
-                        <div class="text-[11px] text-dim">
-                          {keyOwnerLabel(user, key)} · <span class="mono">{key.id.slice(0, 8)}…</span>
-                        </div>
-                        {tests[key.id] && <ProviderTestResultBadge result={tests[key.id]} className="mt-1" />}
-                      </td>
-                      <td class="mono muted">{keyCredentialLabel(key)}</td>
-                      <td>
-                        <Switch
-                          checked={key.enabled}
-                          disabled={!canToggle || (reach === "disable" && !key.enabled)}
-                          onChange={(v) => void setKeyEnabled(key, v)}
-                          label={`Enable ${key.name}`}
-                        />
-                      </td>
-                      <td class="muted">{dateLabel(key.created_at)}</td>
-                      <td class="whitespace-nowrap text-right">
-                        {canEditKey(reach) && (
-                          <button class="btn btn-sm" onClick={() => setDialog({ kind: "edit", key })}>Edit</button>
-                        )}{" "}
-                        {canEditKey(reach) && key.has_secret && (
-                          <button class="btn btn-sm" onClick={() => void requestReveal(key)}>Show</button>
-                        )}{" "}
-                        {canTestKey(reach) && key.auth_scheme !== "none" && (
-                          <button class="btn btn-sm" onClick={() => void runTest(key)}>Test</button>
-                        )}{" "}
-                        {canEditKeyModels(reach) && (
-                          <button class="btn btn-sm" onClick={() => void loadModels(key)}>
-                            {expanded === key.id ? "Hide models" : "Models"}
-                          </button>
-                        )}{" "}
-                        {canDeleteKey(reach) && (
-                          <button class="btn btn-sm btn-danger" onClick={() => setDialog({ kind: "delete", key })}>Delete</button>
-                        )}
-                      </td>
-                    </tr>
-                    {expanded === key.id && (
-                      <tr>
-                        <td colSpan={6} class="bg-panel2">
-                          {modelsLoading === key.id ? (
-                            <span class="text-xs text-dim">Loading models…</span>
-                          ) : (
-                            <KeyModelsPanel
-                              endpoint={`${keyPath(key)}/models`}
-                              provider={provider}
-                              initial={keyModels[key.id] ?? []}
-                              onCall={onCall}
-                              onSaved={(next) => {
-                                setKeyModels((prev) => ({ ...prev, [key.id]: next }));
-                                toast(`Models saved for ${key.name}`);
-                              }}
-                            />
+          <div class="divide-y divide-line">
+            {groups.map((group) => (
+              <div class="px-[15px] py-3" key={`${group.keyOwnerID ?? ""}|${group.alias}`}>
+                <div class="flex flex-wrap items-center gap-2">
+                  <div class="min-w-0 flex-1">
+                    <div class="mono text-[13px] font-semibold">{group.alias}</div>
+                    <div class="text-[11px] text-dim">
+                      {group.upstreamModel || "—"}
+                      {group.hidden ? " · hidden" : ""} · {group.rows.length} {group.rows.length === 1 ? "key" : "keys"}
+                      {group.keyOwnerID === null ? " · shared" : ""}
+                    </div>
+                  </div>
+                  <button class="btn btn-sm" onClick={() => setModelDialog({ kind: "edit", group })}>Edit model</button>
+                  <button class="btn btn-sm" onClick={() => onCall(group.alias)}>Call</button>
+                  <button class="btn btn-sm btn-danger" onClick={() => setDeleteGroup(group)}>Remove model</button>
+                </div>
+                <div class="mt-2 space-y-1.5">
+                  {group.rows.map((row) => {
+                    const key = keyFor(row);
+                    const reach = key ? keyReach(user, key) : "none";
+                    return (
+                      <div class="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-panel2 px-2.5 py-1.5" key={row.key_id}>
+                        <span class="mono text-[12px]">{key?.name ?? row.key_name}</span>
+                        <span class="text-[11px] text-dim">
+                          {key ? keyCredentialLabel(key) : "No key"}
+                          {key && !key.enabled ? " · disabled" : ""}
+                        </span>
+                        {key && tests[key.id] && <ProviderTestResultBadge result={tests[key.id]} />}
+                        <span class="ml-auto flex flex-wrap gap-1.5">
+                          {key && reach === "full" && (
+                            <button class="btn btn-sm" onClick={() => setKeyDialog(key)}>Edit key</button>
                           )}
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
+                          {key && reach === "full" && key.has_secret && (
+                            <button class="btn btn-sm" onClick={() => void requestReveal(key)}>Show</button>
+                          )}
+                          {key && reach === "full" && key.auth_scheme !== "none" && (
+                            <button class="btn btn-sm" onClick={() => void runTest(key)}>Test</button>
+                          )}
+                          <button class="btn btn-sm btn-danger" onClick={() => void removeKey(row)}>Remove key</button>
+                        </span>
+                      </div>
+                    );
+                  })}
+                  <button class="btn btn-sm" onClick={() => setAddKeyGroup(group)}>Add key</button>
+                </div>
+              </div>
+            ))}
+          </div>
         )}
       </Card>
 
-      {dialog?.kind === "create" && (
-        <KeyEditorDialog
-          provider={provider}
+      {modelDialog?.kind === "add" && (
+        <ModelEditorDialog
           target={null}
           user={user}
-          onClose={() => setDialog(null)}
-          onSaved={() => { setDialog(null); toast("Key created"); void load(); }}
+          onClose={() => setModelDialog(null)}
+          onCreate={(input) => { setModelDialog(null); void createModel(input); }}
+          onEdit={() => undefined}
+        />
+      )}
+      {modelDialog?.kind === "edit" && (
+        <ModelEditorDialog
+          target={modelDialog.group}
+          user={user}
+          onClose={() => setModelDialog(null)}
+          onCreate={() => undefined}
+          onEdit={(input) => { setModelDialog(null); void updateModel(modelDialog.group, input); }}
+        />
+      )}
+      {addKeyGroup && (
+        <ModelKeyDialog
+          model={addKeyGroup}
+          onClose={() => setAddKeyGroup(null)}
+          onSave={(input) => { const group = addKeyGroup; setAddKeyGroup(null); void addKey(group, input); }}
+        />
+      )}
+      {deleteGroup && (
+        <Dialog
+          title={`Remove model “${deleteGroup.alias}”?`}
+          confirmLabel="Remove model"
+          danger
+          busy={busy}
+          onCancel={() => setDeleteGroup(null)}
+          onConfirm={() => void removeModel()}
+        >
+          This removes the model and its {deleteGroup.rows.length} {deleteGroup.rows.length === 1 ? "key" : "keys"} from this provider.
+        </Dialog>
+      )}
+      {keyDialog && (
+        <KeyEditorDialog
+          provider={provider}
+          target={keyDialog}
+          user={user}
+          onClose={() => setKeyDialog(null)}
+          onSaved={() => { setKeyDialog(null); toast("Key updated"); void load(); }}
         />
       )}
       {reveal && (
@@ -662,27 +707,6 @@ function ProviderKeys({
           )}
         </Dialog>
       )}
-      {dialog?.kind === "edit" && (
-        <KeyEditorDialog
-          provider={provider}
-          target={dialog.key}
-          user={user}
-          onClose={() => setDialog(null)}
-          onSaved={() => { setDialog(null); toast("Key updated"); void load(); }}
-        />
-      )}
-      {dialog?.kind === "delete" && (
-        <Dialog
-          title={`Delete key “${dialog.key.name}”?`}
-          confirmLabel="Delete key"
-          danger
-          busy={busy}
-          onCancel={() => setDialog(null)}
-          onConfirm={() => void deleteKey()}
-        >
-          This removes the key and its model assignments. Requests routed through it will start failing.
-        </Dialog>
-      )}
     </>
   );
 }
@@ -708,31 +732,15 @@ function KeyEditorDialog({
   const [shared, setShared] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [rows, setRows] = useState<KeyModel[] | null>(target ? null : []);
-  const [modelAlias, setModelAlias] = useState("");
 
   const base = `/admin/api/providers/${encodeURIComponent(provider.id)}/keys`;
-
-  useEffect(() => {
-    if (!target) return;
-    let live = true;
-    void api<unknown>(`${base}/${encodeURIComponent(target.id)}/models`)
-      .then((body) => { if (live) setRows(parseKeyModels(body)); })
-      .catch(() => { if (live) setRows([]); });
-    return () => { live = false; };
-  }, [target, base]);
-
-  const addModel = () => {
-    if (!modelAlias.trim()) return;
-    setRows(toggleKeyModel(rows ?? [], { alias: modelAlias.trim(), upstream_model: buildUpstreamModel(modelAlias.trim(), "") }, true));
-    setModelAlias("");
-  };
 
   const trimmedAuth = authKey.trim();
   const trimmedAPI = apiKey.trim();
   // Auth key -> bearer; API key -> x-api-key header. One credential per key.
-  const effectiveScheme = shared ? "none" : trimmedAuth ? "bearer" : trimmedAPI ? "header" : target?.auth_scheme ?? "bearer";
-  const showCredential = effectiveScheme !== "none";
+  // Sharing only changes ownership: a shared key still needs its own credential
+  // to reach the provider.
+  const effectiveScheme = trimmedAuth ? "bearer" : trimmedAPI ? "header" : target?.auth_scheme ?? "bearer";
   // Both credentials travel in one encrypted secret; the server sends auth_key
   // as Authorization: Bearer and api_key to the header named here.
   const secretValue = trimmedAuth && trimmedAPI
@@ -741,7 +749,7 @@ function KeyEditorDialog({
 
   const submit = async () => {
     setError(null);
-    if (!shared && !target && !trimmedAuth && !trimmedAPI) {
+    if (!target && !trimmedAuth && !trimmedAPI) {
       setError("Fill at least one of Auth key or API key");
       return;
     }
@@ -753,26 +761,16 @@ function KeyEditorDialog({
         authScheme: effectiveScheme,
         // A paired api_key names its own header inside the secret, so the key
         // column stays reserved for header-scheme keys.
-        authHeaderName: shared ? undefined : trimmedAPI && !trimmedAuth ? "x-api-key" : target?.auth_scheme === "header" ? target.auth_header_name : undefined,
+        authHeaderName: trimmedAPI && !trimmedAuth ? "x-api-key" : target?.auth_scheme === "header" ? target.auth_header_name : undefined,
         secret: secretValue,
       };
-      let keyID = target?.id;
       if (target) {
         await api(`${base}/${encodeURIComponent(target.id)}`, {
           method: "PUT",
           body: keyUpdatePayload(input),
         });
       } else {
-        const created = await api<unknown>(base, { method: "POST", body: keyCreatePayload(input, { shared }) });
-        const id = (created as { id?: unknown } | null)?.id;
-        keyID = typeof id === "string" ? id : undefined;
-      }
-      const pendingAlias = modelAlias.trim();
-      const nextRows = pendingAlias && rows
-        ? toggleKeyModel(rows, { alias: pendingAlias, upstream_model: buildUpstreamModel(pendingAlias, "") }, true)
-        : rows;
-      if (keyID && nextRows) {
-        await api(`${base}/${encodeURIComponent(keyID)}/models`, { method: "PUT", body: keyModelsPayload(nextRows) });
+        await api(base, { method: "POST", body: keyCreatePayload(input, { shared }) });
       }
       onSaved();
     } catch (err) {
@@ -805,62 +803,135 @@ function KeyEditorDialog({
             <input type="checkbox" checked={shared} disabled={busy} onChange={(e) => setShared(e.currentTarget.checked)} />
             <span>
               Shared key (no owner)
-              <span class="mt-0.5 block text-[11px] font-normal text-dim">Shared keys use auth none and serve every account.</span>
+              <span class="mt-0.5 block text-[11px] font-normal text-dim">Shared keys serve every account, but still need a credential to reach the provider.</span>
             </span>
           </label>
         )}
-        {showCredential && (
+        <label class="block text-xs font-semibold">
+          Auth key
+          <input class="input mt-1" type="password" autoComplete="off" value={authKey} disabled={busy}
+            placeholder={target?.has_secret ? "leave blank to keep the stored key" : "sent as Authorization: Bearer"}
+            onInput={(e) => setAuthKey((e.currentTarget as HTMLInputElement).value)} />
+        </label>
+        <label class="block text-xs font-semibold">
+          API key
+          <input class="input mt-1" type="password" autoComplete="off" value={apiKey} disabled={busy}
+            placeholder="sent as x-api-key"
+            onInput={(e) => setApiKey((e.currentTarget as HTMLInputElement).value)} />
+        </label>
+        <span class="block text-[11px] font-normal text-dim">
+          Fill either or both. Sent as Authorization: Bearer (auth key) and x-api-key (api key). Editing with both blank keeps the stored credential. Write-only: only the last four characters are shown later.
+        </span>
+        {error && <div role="alert" class="rounded-lg border border-bad bg-bad-soft px-3 py-2 text-xs text-bad">{error}</div>}
+      </div>
+    </Dialog>
+  );
+}
+
+/** One model row: its name, upstream target, and the key that serves it. */
+/** One model under a provider: its name, upstream target, and its own key. */
+/** One model under a provider: its name, upstream target, and its key list. */
+function ModelEditorDialog({
+  target,
+  user,
+  onClose,
+  onCreate,
+  onEdit,
+}: {
+  target: ModelGroup | null;
+  user: AdminUser;
+  onClose: () => void;
+  onCreate: (input: CreateModelInput) => void;
+  onEdit: (input: ModelFields) => void;
+}) {
+  const [alias, setAlias] = useState(target?.alias ?? "");
+  const [upstream, setUpstream] = useState(target?.upstreamModel ?? "");
+  const [hidden, setHidden] = useState(target?.hidden ?? false);
+  const [keyName, setKeyName] = useState("");
+  const [authKey, setAuthKey] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [shared, setShared] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const canShare = target === null && isSuperuserLevelRole(user.role);
+
+  const submit = () => {
+    const model = alias.trim();
+    if (!model) {
+      setError("Model is required");
+      return;
+    }
+    if (target) {
+      onEdit({
+        alias: model,
+        upstreamModel: upstream,
+        hidden,
+        fallbacks: target.rows[0].fallbacks,
+        fallbackStatuses: target.rows[0].fallback_statuses,
+        allowShadow: target.rows[0].allow_shadow,
+        legacyPosition: target.rows[0].legacy_position,
+      });
+      return;
+    }
+    onCreate({ alias: model, upstreamModel: upstream, hidden, keyName, authKey, apiKey, shared });
+  };
+
+  return (
+    <Dialog
+      title={target ? `Edit model · ${target.alias}` : "New model"}
+      confirmLabel={target ? "Save" : "Add model"}
+      onConfirm={submit}
+      onCancel={onClose}
+    >
+      <div class="space-y-3">
+        <label class="block text-xs font-semibold">
+          Model
+          <input class="input mono mt-1" value={alias} autoFocus
+            placeholder="vendor/model"
+            onInput={(e) => setAlias((e.currentTarget as HTMLInputElement).value)} />
+        </label>
+        <label class="block text-xs font-semibold">
+          Upstream model
+          <input class="input mono mt-1" value={upstream}
+            placeholder={alias.trim().endsWith("/*") ? "(suffix)" : "defaults to the model name"}
+            onInput={(e) => setUpstream((e.currentTarget as HTMLInputElement).value)} />
+        </label>
+        <label class="flex items-center gap-2 text-xs font-semibold">
+          <Switch checked={hidden} onChange={setHidden} label="Hide model" />
+          Hidden
+        </label>
+        {!target && (
           <>
             <label class="block text-xs font-semibold">
+              Key name
+              <input class="input mt-1" value={keyName}
+                placeholder="defaults to the model name"
+                onInput={(e) => setKeyName((e.currentTarget as HTMLInputElement).value)} />
+            </label>
+            <label class="block text-xs font-semibold">
               Auth key
-              <input class="input mt-1" type="password" autoComplete="off" value={authKey} disabled={busy}
-                placeholder={target?.has_secret ? "leave blank to keep the stored key" : "sent as Authorization: Bearer"}
+              <input class="input mt-1" type="password" autoComplete="off" value={authKey}
+                placeholder="sent as Authorization: Bearer"
                 onInput={(e) => setAuthKey((e.currentTarget as HTMLInputElement).value)} />
             </label>
             <label class="block text-xs font-semibold">
               API key
-              <input class="input mt-1" type="password" autoComplete="off" value={apiKey} disabled={busy}
+              <input class="input mt-1" type="password" autoComplete="off" value={apiKey}
                 placeholder="sent as x-api-key"
                 onInput={(e) => setApiKey((e.currentTarget as HTMLInputElement).value)} />
             </label>
             <span class="block text-[11px] font-normal text-dim">
-              Fill either or both. Sent as Authorization: Bearer (auth key) and x-api-key (api key). Editing with both blank keeps the stored credential. Write-only: only the last four characters are shown later.
+              The first key is created with the model. Add more keys from the model row. Leave both blank for a provider that needs no credential.
             </span>
+            {canShare && (
+              <label class="flex items-center gap-2 text-xs font-semibold">
+                <input type="checkbox" checked={shared} onChange={(e) => setShared(e.currentTarget.checked)} />
+                <span>
+                  Shared model (no owner)
+                  <span class="mt-0.5 block text-[11px] font-normal text-dim">The model and its keys serve every account.</span>
+                </span>
+              </label>
+            )}
           </>
-        )}
-        {rows !== null && (
-          <div class="space-y-2 border-t border-line pt-3">
-            <b class="text-xs">Models for this key</b>
-            {rows.map((item) => (
-              <div key={item.alias} class="flex flex-wrap items-center gap-2">
-                <code class="mono w-[150px] truncate text-[11px]" title={item.alias}>{item.alias}</code>
-                <input
-                  class="input mono h-7 w-[190px]"
-                  aria-label={`Upstream model for ${item.alias}`}
-                  value={item.upstream_model}
-                  placeholder={item.alias.endsWith("/*") ? "(suffix)" : "upstream model"}
-                  onInput={(e) =>
-                    setRows(rows.map((row) =>
-                      row.alias === item.alias ? { ...row, upstream_model: (e.currentTarget as HTMLInputElement).value } : row,
-                    ))
-                  }
-                />
-                <button class="btn btn-sm" aria-label={`Remove ${item.alias}`}
-                  onClick={() => setRows(rows.filter((row) => row.alias !== item.alias))}>
-                  <IconX />
-                </button>
-              </div>
-            ))}
-            <div class="flex flex-wrap items-center gap-2">
-              <input class="input mono h-7 w-[240px]" aria-label="New model" placeholder="model name, press Enter to add" value={modelAlias}
-                onInput={(e) => setModelAlias((e.currentTarget as HTMLInputElement).value)}
-                onKeyDown={(e) => { if (e.key === "Enter") addModel(); }} />
-              <button class="btn btn-sm" disabled={!modelAlias.trim()} onClick={addModel}>Add model</button>
-            </div>
-            <span class="block text-[11px] font-normal text-dim">
-              Aliases chosen here belong to this key only. Models must be added here to appear in Playground and gateway routes.
-            </span>
-          </div>
         )}
         {error && <div role="alert" class="rounded-lg border border-bad bg-bad-soft px-3 py-2 text-xs text-bad">{error}</div>}
       </div>
@@ -868,130 +939,51 @@ function KeyEditorDialog({
   );
 }
 
-function KeyModelsPanel({
-  endpoint,
-  provider,
-  initial,
-  onSaved,
-  onCall,
+/** Adds one key to an existing model. */
+function ModelKeyDialog({
+  model,
+  onClose,
+  onSave,
 }: {
-  endpoint: string;
-  provider: Provider;
-  initial: KeyModel[];
-  onSaved: (models: KeyModel[]) => void;
-  onCall: (alias: string) => void;
+  model: ModelGroup;
+  onClose: () => void;
+  onSave: (input: CreateModelInput) => void;
 }) {
-  const [rows, setRows] = useState<KeyModel[]>(initial);
-  const [alias, setAlias] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Partial<KeyModel>>({});
-  const choices = modelChoices(provider.models, rows);
-
-  // Every change is persisted immediately; Enter commits the row being edited.
-  const persist = async (next: KeyModel[]) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const saved = parseKeyModels(await api<unknown>(endpoint, { method: "PUT", body: keyModelsPayload(next) }));
-      setRows(saved);
-      onSaved(saved);
-    } catch (err) {
-      setError(message(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const add = (value: string, upstreamModel: string) => {
-    const model = value.trim();
-    if (!model) return;
-    setAlias("");
-    void persist(toggleKeyModel(rows, { alias: model, upstream_model: buildUpstreamModel(model, upstreamModel) }, true));
-  };
-
-  const startEdit = (item: KeyModel) => {
-    setEditing(item.alias);
-    setDraft({ upstream_model: item.upstream_model, hidden: item.hidden });
-  };
-
-  const commitEdit = () => {
-    if (!editing) return;
-    const next = rows.map((row) => (row.alias === editing ? { ...row, ...draft } : row));
-    setEditing(null);
-    setDraft({});
-    void persist(next);
-  };
+  const [keyName, setKeyName] = useState("");
+  const [authKey, setAuthKey] = useState("");
+  const [apiKey, setApiKey] = useState("");
 
   return (
-    <div class="space-y-2 py-1">
-      <div class="flex items-center gap-2">
-        <b class="text-xs">Models for this key</b>
-        <span class="text-[11px] text-dim">{rows.length} selected</span>
-        {busy && <span class="text-[11px] text-dim">Saving…</span>}
+    <Dialog
+      title={`Add key · ${model.alias}`}
+      confirmLabel="Add key"
+      onConfirm={() => onSave({ alias: model.alias, upstreamModel: model.upstreamModel, keyName, authKey, apiKey })}
+      onCancel={onClose}
+    >
+      <div class="space-y-3">
+        <label class="block text-xs font-semibold">
+          Key name
+          <input class="input mt-1" value={keyName} autoFocus
+            placeholder="defaults to the model name"
+            onInput={(e) => setKeyName((e.currentTarget as HTMLInputElement).value)} />
+        </label>
+        <label class="block text-xs font-semibold">
+          Auth key
+          <input class="input mt-1" type="password" autoComplete="off" value={authKey}
+            placeholder="sent as Authorization: Bearer"
+            onInput={(e) => setAuthKey((e.currentTarget as HTMLInputElement).value)} />
+        </label>
+        <label class="block text-xs font-semibold">
+          API key
+          <input class="input mt-1" type="password" autoComplete="off" value={apiKey}
+            placeholder="sent as x-api-key"
+            onInput={(e) => setApiKey((e.currentTarget as HTMLInputElement).value)} />
+        </label>
       </div>
-      {rows.map((item) =>
-        editing === item.alias ? (
-          <div key={item.alias} class="flex flex-wrap items-center gap-2">
-            <code class="mono w-[180px] truncate text-[11px]" title={item.alias}>{item.alias}</code>
-            <input
-              class="input mono h-7 w-[220px]"
-              aria-label={`Upstream model for ${item.alias}`}
-              value={draft.upstream_model ?? ""}
-              placeholder={item.alias.endsWith("/*") ? "(suffix)" : "upstream model"}
-              autoFocus
-              onInput={(e) => setDraft((d) => ({ ...d, upstream_model: (e.currentTarget as HTMLInputElement).value }))}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commitEdit();
-                if (e.key === "Escape") { setEditing(null); setDraft({}); }
-              }}
-            />
-            <label class="flex items-center gap-1.5 text-[11px] text-dim">
-              <Switch checked={draft.hidden ?? false} onChange={(v) => setDraft((d) => ({ ...d, hidden: v }))} label={`Hide ${item.alias}`} />
-              hidden
-            </label>
-            <button class="btn btn-sm" disabled={busy} onClick={commitEdit}>Save</button>
-          </div>
-        ) : (
-          <Fragment key={item.alias}>
-            <div class="flex flex-wrap items-center gap-2">
-              <code class="mono w-[180px] truncate text-[11px]" title={item.alias}>{item.alias}</code>
-              <span class="mono w-[220px] truncate text-[11px] text-dim" title={item.upstream_model}>{item.upstream_model}</span>
-              {item.hidden && <span class="text-[11px] text-dim">hidden</span>}
-              <button class="btn btn-sm" disabled={busy} aria-label={`Edit ${item.alias}`} onClick={() => startEdit(item)}>Edit</button>
-              <button class="btn btn-sm" aria-label={`Call ${item.alias}`} onClick={() => onCall(item.alias)}>Call</button>
-              <button class="btn btn-sm" disabled={busy} aria-label={`Remove ${item.alias}`} onClick={() => void persist(rows.filter((row) => row.alias !== item.alias))}>
-                <IconX />
-              </button>
-            </div>
-          </Fragment>
-        ),
-      )}
-      {rows.length === 0 && <div class="text-[11px] text-dim">No models selected for this key.</div>}
-      <div class="flex flex-wrap items-center gap-2 border-t border-line pt-2">
-        <input class="input mono h-7 w-[240px]" aria-label="New model" placeholder="model name, press Enter to save" value={alias}
-          disabled={busy}
-          onInput={(e) => setAlias((e.currentTarget as HTMLInputElement).value)}
-          onKeyDown={(e) => { if (e.key === "Enter") add(alias, ""); }} />
-        <button class="btn btn-sm" disabled={!alias.trim() || busy} onClick={() => add(alias, "")}>Add model</button>
-      </div>
-      {choices.length > 0 && (
-        <div class="flex flex-wrap items-center gap-1.5">
-          <span class="text-[11px] text-dim">Available:</span>
-          {choices.map((choice) => (
-            <button key={choice.alias} class="chip" type="button" onClick={() => add(choice.alias, choice.upstream_model)}>
-              + {choice.alias}
-            </button>
-          ))}
-        </div>
-      )}
-      {error && <div role="alert" class="rounded-lg border border-bad bg-bad-soft px-3 py-2 text-xs text-bad">{error}</div>}
-    </div>
+    </Dialog>
   );
 }
 
-/** Full-width call view: the shared guide for one model alias. */
 function ModelCallView({ model, onBack }: { model: string; onBack: () => void }) {
   return (
     <>

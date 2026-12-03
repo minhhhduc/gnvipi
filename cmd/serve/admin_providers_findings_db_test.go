@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"net/http"
 	"testing"
 
@@ -199,6 +200,124 @@ func TestDBAdminProviders_UserViewOmitsForeignKeys(t *testing.T) {
 	res = makeRequest(t, h.engine, http.MethodGet, providersAPIPath(providerID), nil, bearer(h.token))
 	if authBlock, _ := decodeBody(t, res)["auth"].(map[string]any); authBlock["scheme"] != "bearer" {
 		t.Fatalf("owner auth = %v, want the owner's key", authBlock)
+	}
+}
+
+// TestDBAdminProviders_OperatorViewOmitsForeignKeys proves the provider view is
+// per account for every role: a superuser sees only its own and shared keys,
+// never a user's key, aliases or credential, and only a superuser manages a
+// shared key.
+func TestDBAdminProviders_OperatorViewOmitsForeignKeys(t *testing.T) {
+	h := newDBAdminHarness(t)
+	const providerID = "operator-scope"
+	createDBProvider(t, h, gin.H{
+		"id": providerID, "name": "Operator scope", "protocol": "openai-chat",
+		"base_url": "https://operator-scope.example/v1", "enabled": true,
+	})
+	keyBase := providersAPIPath(providerID) + "/keys"
+	user := prepareKeyActor(t, h, "operator-scope-user", auth.RoleUser)
+	res := makeRequest(t, h.engine, http.MethodPost, keyBase, gin.H{"name": "user key", "secret": keyTestSecret}, user.headers)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("user creates own key = %d (body %s)", res.Code, res.Body.String())
+	}
+	userKey := decodeBody(t, res)
+	res = makeRequest(t, h.engine, http.MethodPut, keyBase+"/"+userKey["id"].(string)+"/models", gin.H{
+		"models": []gin.H{{"alias": "user-only", "upstream_model": "m"}},
+	}, user.headers)
+	if res.Code != http.StatusOK {
+		t.Fatalf("user writes own models = %d (body %s)", res.Code, res.Body.String())
+	}
+
+	res = makeRequest(t, h.engine, http.MethodGet, providersAPIPath(providerID), nil, bearer(h.token))
+	if res.Code != http.StatusOK {
+		t.Fatalf("superuser get provider = %d (body %s)", res.Code, res.Body.String())
+	}
+	view := decodeBody(t, res)
+	if authBlock, _ := view["auth"].(map[string]any); authBlock["scheme"] != "none" {
+		t.Fatalf("superuser auth = %v, want none for a user-only key", view["auth"])
+	}
+	if models, _ := view["models"].([]any); len(models) != 0 {
+		t.Fatalf("superuser models = %v, want no user aliases", view["models"])
+	}
+	res = makeRequest(t, h.engine, http.MethodGet, keyBase, nil, bearer(h.token))
+	if items, _ := decodeBody(t, res)["keys"].([]any); len(items) != 0 {
+		t.Fatalf("superuser key list = %v, want no user keys", items)
+	}
+
+	// A shared key belongs to the operator, so an admin cannot manage it.
+	shared := makeRequest(t, h.engine, http.MethodPost, keyBase, gin.H{"name": "shared", "auth_scheme": "none", "owner_id": nil}, bearer(h.token))
+	if shared.Code != http.StatusCreated {
+		t.Fatalf("superuser creates shared key = %d (body %s)", shared.Code, shared.Body.String())
+	}
+	sharedPath := keyBase + "/" + decodeBody(t, shared)["id"].(string)
+	adminID := createContractUser(t, h, "operator-scope-admin", auth.RoleAdmin)
+	clearMustChangePassword(t, h, adminID)
+	adminToken, _ := createContractAdminToken(t, h, adminID, bearer(h.token))
+	for _, call := range []struct {
+		method string
+		body   any
+	}{
+		{http.MethodGet, nil},
+		{http.MethodPut, gin.H{"enabled": false}},
+		{http.MethodDelete, nil},
+	} {
+		res = makeRequest(t, h.engine, call.method, sharedPath, call.body, bearer(adminToken))
+		if res.Code != http.StatusNotFound {
+			t.Fatalf("admin %s shared key = %d, want 404 (body %s)", call.method, res.Code, res.Body.String())
+		}
+	}
+}
+
+// TestDBAdminProviders_AuthUpdateSkipsForeignKeys proves a provider auth update
+// never rewrites another owner's key: the operator's own key is created and the
+// user's key keeps its stored credential.
+func TestDBAdminProviders_AuthUpdateSkipsForeignKeys(t *testing.T) {
+	h := newDBAdminHarness(t)
+	const providerID = "operator-auth-scope"
+	createDBProvider(t, h, gin.H{
+		"id": providerID, "name": "Operator auth", "protocol": "openai-chat",
+		"base_url": "https://operator-auth.example/v1", "enabled": true,
+	})
+	keyBase := providersAPIPath(providerID) + "/keys"
+	user := prepareKeyActor(t, h, "operator-auth-user", auth.RoleUser)
+	res := makeRequest(t, h.engine, http.MethodPost, keyBase, gin.H{"name": "user key", "secret": keyTestSecret}, user.headers)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("user creates own key = %d (body %s)", res.Code, res.Body.String())
+	}
+	userKeyID, _ := decodeBody(t, res)["id"].(string)
+	beforeEnc, beforeNonce, beforeLast4 := storedKeySecret(t, h, userKeyID)
+
+	res = makeRequest(t, h.engine, http.MethodPut, providersAPIPath(providerID), gin.H{
+		"id": providerID, "name": "Operator auth", "protocol": "openai-chat",
+		"base_url": "https://operator-auth.example/v1", "enabled": true,
+		"auth": gin.H{"scheme": "bearer", "key": "sk-operator-owned"},
+	}, bearer(h.token))
+	if res.Code != http.StatusOK {
+		t.Fatalf("superuser updates provider auth = %d (body %s)", res.Code, res.Body.String())
+	}
+	afterEnc, afterNonce, afterLast4 := storedKeySecret(t, h, userKeyID)
+	if !bytes.Equal(beforeEnc, afterEnc) || !bytes.Equal(beforeNonce, afterNonce) || beforeLast4 != afterLast4 {
+		t.Fatal("provider auth update rewrote another owner's key")
+	}
+	var owners []string
+	rows, err := h.pool.Query(t.Context(), `SELECT COALESCE(owner_id::text, '') FROM provider_keys WHERE provider_id = $1 ORDER BY owner_id`, providerID)
+	if err != nil {
+		t.Fatalf("read provider keys: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var owner string
+		if err := rows.Scan(&owner); err != nil {
+			t.Fatalf("scan owner: %v", err)
+		}
+		owners = append(owners, owner)
+	}
+	if len(owners) != 2 {
+		t.Fatalf("provider key owners = %v, want the superuser's own key plus the user's", owners)
+	}
+	seen := map[string]bool{owners[0]: true, owners[1]: true}
+	if !seen[h.superuser.ID] || !seen[user.userID] {
+		t.Fatalf("provider key owners = %v, want superuser %s and user %s", owners, h.superuser.ID, user.userID)
 	}
 }
 

@@ -17,7 +17,7 @@ const PAGE_ROLES: Record<Page, readonly AdminRole[]> = {
   // The API guide is reference material; every role holds its own key.
   api: ["root", "superuser", "admin", "user"],
   // Every role reaches Models, because that is where users manage their own
-  // provider keys and per-key model aliases.
+  // provider models and the key each model uses.
   models: ["root", "superuser", "admin", "user"],
   config: ["root", "superuser", "admin"],
   chromes: ["root", "superuser", "admin"],

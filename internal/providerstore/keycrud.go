@@ -26,8 +26,11 @@ var (
 	ErrKeyNotFound = errors.New("providerstore: provider key not found")
 	// ErrProviderNotFound means the provider id names no configured provider.
 	ErrProviderNotFound = errors.New("providerstore: provider not found")
-	// ErrDuplicateKeyAlias means a model alias is already used in its owner scope.
+	// ErrDuplicateKeyAlias means a model alias is already used on the key.
 	ErrDuplicateKeyAlias = errors.New("providerstore: provider key model alias already exists")
+	// ErrDuplicateSharedAlias means another shared key of the provider already
+	// serves that alias; shared aliases are provider-wide.
+	ErrDuplicateSharedAlias = errors.New("providerstore: shared key model alias already exists")
 )
 
 // KeyRecord is a provider_keys row plus its server-assigned timestamps.
@@ -59,7 +62,9 @@ func keyModelConstraintError(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		switch pgErr.ConstraintName {
-		case "key_models_owned_alias_uq", "key_models_shared_alias_uq", "key_models_pkey":
+		case "key_models_shared_alias_uq":
+			return fmt.Errorf("%w: %s", ErrDuplicateSharedAlias, pgErr.Detail)
+		case "key_models_pkey":
 			return fmt.Errorf("%w: %s", ErrDuplicateKeyAlias, pgErr.Detail)
 		}
 	}
@@ -377,7 +382,7 @@ func ReplaceKeyModels(ctx context.Context, q Querier, key KeyRow, models []KeyMo
 			LegacyPosition:   model.LegacyPosition,
 		}
 		if err := ValidateKeyModelRow(row); err != nil {
-			return fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+			return err
 		}
 		rows = append(rows, row)
 	}
@@ -406,4 +411,25 @@ func ReplaceKeyModels(ctx context.Context, q Querier, key KeyRow, models []KeyMo
 		return keyModelConstraintError(err)
 	}
 	return nil
+}
+
+// CountKeyModels reports how many models one key serves.
+func CountKeyModels(ctx context.Context, q Querier, keyID string) (int, error) {
+	var count int
+	if err := q.QueryRow(ctx, `SELECT count(*) FROM key_models WHERE key_id = $1::uuid`, keyID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("providerstore: count key models: %w", err)
+	}
+	return count, nil
+}
+
+// KeyNameTaken reports whether a key name is used in the owner/provider scope.
+func KeyNameTaken(ctx context.Context, q Querier, providerID, ownerID, name string) (bool, error) {
+	var exists bool
+	if err := q.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM provider_keys
+		WHERE provider_id = $1 AND owner_id IS NOT DISTINCT FROM NULLIF($2, '')::uuid AND name = $3)`,
+		providerID, ownerID, name).Scan(&exists); err != nil {
+		return false, fmt.Errorf("providerstore: check key name: %w", err)
+	}
+	return exists, nil
 }
