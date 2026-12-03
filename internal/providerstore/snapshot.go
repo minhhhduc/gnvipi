@@ -223,7 +223,7 @@ func (s *Snapshot) AvailableModels(userID string, allAccounts bool) []AvailableM
 		if s.isProtected != nil && s.isProtected(alias) && !c.allowShadow {
 			return false, false
 		}
-		if c.hidden || c.credential != nil {
+		if c.hidden || c.credential != nil || s.candidateBlocked(c) {
 			return true, false
 		}
 		return true, true
@@ -527,6 +527,22 @@ func BuildSnapshot(rows Rows, version int64, opts BuildOptions) (*Snapshot, erro
 
 	snap.sort()
 	return snap, nil
+}
+
+// modelBlocked reports whether a model_state row hides or deletes an id.
+func (s *Snapshot) modelBlocked(id string) bool {
+	state, ok := s.modelState[id]
+	return ok && (state.Hidden || state.Deleted)
+}
+
+// candidateBlocked applies model state to both identities a mapping exposes:
+// its bare alias (legacy/global masks) and its caller-facing id (the value the
+// console lists and writes into model_state).
+func (s *Snapshot) candidateBlocked(c *candidate) bool {
+	if s.modelBlocked(c.alias) || s.modelBlocked(c.providerID+"/"+c.alias) {
+		return true
+	}
+	return c.shared && s.modelBlocked(PublicModelID(c.providerID, c.alias))
 }
 
 func (c *candidate) applyCredential(credential ResolvedCredential) {

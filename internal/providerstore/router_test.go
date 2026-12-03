@@ -256,6 +256,56 @@ func TestRouterHiddenModelAndMapping(t *testing.T) {
 	}
 }
 
+func TestRouterNamespacedModelState(t *testing.T) {
+	rows := Rows{
+		Providers: []ProviderRow{validProviderRow("p1", true), validProviderRow("p2", true)},
+		Keys: []KeyRow{
+			testKey("k1", "p1", "u1", SchemeNone),
+			testKey("k2", "p2", "u1", SchemeNone),
+			testKey("ks", "p1", "", SchemeNone),
+			testKey("k-foreign", "p1", "u2", SchemeNone),
+		},
+		KeyModels: []KeyModelRow{
+			exactModel("k1", "p1", "u1", "same", "up-one"),
+			exactModel("k2", "p2", "u1", "same", "up-two"),
+			exactModel("ks", "p1", "", "shared", "up-shared"),
+			exactModel("k-foreign", "p1", "u2", "foreign", "up-foreign"),
+		},
+		ModelState: []ModelStateRow{
+			{ModelID: "p1/same", Hidden: true},
+			{ModelID: PublicModelID("p1", "shared"), Deleted: true},
+			{ModelID: "p1/foreign", Hidden: true},
+		},
+	}
+	router := routerFor(t, rows, StoreOptions{})
+	ctx := context.Background()
+
+	if _, err := router.Resolve(ctx, "u1", "p1/same", "openai-chat"); !errors.Is(err, ErrModelHidden) {
+		t.Fatalf("resolve masked personal id = %v, want ErrModelHidden", err)
+	}
+	route, err := router.Resolve(ctx, "u1", "same", "openai-chat")
+	if err != nil || route.ProviderID != "p2" {
+		t.Fatalf("bare alias after p1 mask = %+v, %v; want p2", route, err)
+	}
+	if _, err := router.Resolve(ctx, "u1", "shared", "openai-chat"); !errors.Is(err, ErrModelHidden) {
+		t.Fatalf("masked shared public id via alias = %v, want ErrModelHidden", err)
+	}
+	if _, err := router.Resolve(ctx, "u1", PublicModelID("p1", "shared"), "openai-chat"); !errors.Is(err, ErrModelHidden) {
+		t.Fatalf("masked shared public id = %v, want ErrModelHidden", err)
+	}
+	if _, err := router.Resolve(ctx, "u1", "p1/foreign", "openai-chat"); !errors.Is(err, ErrModelHidden) ||
+		strings.Contains(err.Error(), "p1") {
+		t.Fatalf("masked foreign model = %v, want a silent ErrModelHidden", err)
+	}
+
+	snapshot := router.store.Current()
+	for _, model := range snapshot.AvailableModels("u1", false) {
+		if model.Name == "p1/same" || model.PublicID == PublicModelID("p1", "shared") {
+			t.Fatalf("masked model remains available: %+v", model)
+		}
+	}
+}
+
 func TestRouterHiddenMappingNeverNamesProvider(t *testing.T) {
 	// A hidden mapping must stay a 404 even when it belongs to another user:
 	// the missing-key path must not answer 403 naming the provider.

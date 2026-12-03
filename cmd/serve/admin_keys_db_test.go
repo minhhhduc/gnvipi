@@ -121,6 +121,27 @@ func assertFieldError(t *testing.T, body map[string]any, want string) {
 	t.Fatalf("field_errors = %v, want %q (body %v)", fieldErrorFields(body), want, body)
 }
 
+func keyAuditActions(t *testing.T, h *dbAdminHarness, keyID string) []string {
+	t.Helper()
+	rows, err := h.pool.Query(t.Context(), `SELECT action FROM audit_log WHERE key_id = $1::uuid ORDER BY id`, keyID)
+	if err != nil {
+		t.Fatalf("read key audit rows: %v", err)
+	}
+	defer rows.Close()
+	var actions []string
+	for rows.Next() {
+		var action string
+		if err := rows.Scan(&action); err != nil {
+			t.Fatalf("scan key audit action: %v", err)
+		}
+		actions = append(actions, action)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read key audit rows: %v", err)
+	}
+	return actions
+}
+
 func storedKeySecret(t *testing.T, h *dbAdminHarness, keyID string) (enc, nonce []byte, last4 string) {
 	t.Helper()
 	if err := h.pool.QueryRow(t.Context(), `
@@ -259,6 +280,19 @@ func TestDBAdminKeys_RoleMatrix(t *testing.T) {
 		res = makeRequest(t, h.engine, call.method, call.path, call.body, bearer(h.token))
 		if res.Code != http.StatusNotFound {
 			t.Fatalf("superuser %s user key = %d, want 404 (body %s)", call.method, res.Code, res.Body.String())
+		}
+	}
+	for _, call := range []struct {
+		method string
+		body   any
+	}{
+		{http.MethodGet, nil},
+		{http.MethodPut, gin.H{"enabled": false}},
+		{http.MethodDelete, nil},
+	} {
+		res = makeRequest(t, h.engine, call.method, keysPath(userKeyID), call.body, admin.headers)
+		if res.Code != http.StatusNotFound {
+			t.Fatalf("admin %s user key = %d, want 404 (body %s)", call.method, res.Code, res.Body.String())
 		}
 	}
 	res = makeRequest(t, h.engine, http.MethodDelete, keysPath(userKeyID), nil, user.headers)
@@ -548,6 +582,93 @@ func TestDBAdminProviderModels_ModelCentricCRUD(t *testing.T) {
 	}
 }
 
+func TestDBAdminProviderModels_RejectsMalformedSourceKey(t *testing.T) {
+	h := newDBAdminHarness(t)
+	insertTestProvider(t, h, keyTestProviderURL)
+	user := prepareKeyActor(t, h, "model-source-user", auth.RoleUser)
+	key := createTestKey(t, h, user.headers, gin.H{"name": "destination", "secret": keyTestSecret})
+
+	res := makeRequest(t, h.engine, http.MethodPut, "/admin/api/providers/"+keyTestProviderID+"/models", gin.H{
+		"key_id": key["id"], "from_key_id": "not-a-uuid", "alias": "m", "upstream_model": "up",
+	}, user.headers)
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("move from malformed source key = %d, want 404 (body %s)", res.Code, res.Body.String())
+	}
+}
+
+func TestDBAdminProviderModels_RoleOwnershipMatrix(t *testing.T) {
+	h := newDBAdminHarness(t)
+	insertTestProvider(t, h, keyTestProviderURL)
+	const modelsPath = "/admin/api/providers/" + keyTestProviderID + "/models"
+	admin := prepareKeyActor(t, h, "model-matrix-admin", auth.RoleAdmin)
+	user := prepareKeyActor(t, h, "model-matrix-user", auth.RoleUser)
+	rootID := insertRootUser(t, h, "model-matrix-root")
+	rootToken, _ := createContractAdminToken(t, h, rootID, bearer(h.token))
+	actors := []struct {
+		name     string
+		headers  map[string]string
+		canShare bool
+	}{
+		{name: "superuser", headers: bearer(h.token), canShare: true},
+		{name: "admin", headers: admin.headers},
+		{name: "user", headers: user.headers},
+		{name: "root", headers: bearer(rootToken), canShare: true},
+	}
+
+	victim := prepareKeyActor(t, h, "model-matrix-victim", auth.RoleUser)
+	res := makeRequest(t, h.engine, http.MethodPost, modelsPath, gin.H{
+		"alias": "victim-model", "upstream_model": "victim-up", "secret": keyTestSecret,
+	}, victim.headers)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create victim model = %d (body %s)", res.Code, res.Body.String())
+	}
+	victimKeyID := decodeBody(t, res)["model"].(map[string]any)["key_id"].(string)
+
+	for _, actor := range actors {
+		t.Run(actor.name, func(t *testing.T) {
+			res := makeRequest(t, h.engine, http.MethodPost, modelsPath, gin.H{
+				"alias": "own-" + actor.name, "upstream_model": "own-up", "secret": keyTestSecret,
+			}, actor.headers)
+			if res.Code != http.StatusCreated {
+				t.Fatalf("create own model = %d (body %s)", res.Code, res.Body.String())
+			}
+			ownKeyID := decodeBody(t, res)["model"].(map[string]any)["key_id"].(string)
+
+			res = makeRequest(t, h.engine, http.MethodPut, modelsPath, gin.H{
+				"key_id": ownKeyID, "from_key_id": victimKeyID,
+				"alias": "victim-model", "upstream_model": "hijacked",
+			}, actor.headers)
+			if res.Code != http.StatusNotFound {
+				t.Fatalf("move another owner's model = %d, want 404 (body %s)", res.Code, res.Body.String())
+			}
+
+			res = makeRequest(t, h.engine, http.MethodPost, modelsPath, gin.H{
+				"alias": "shared-" + actor.name, "upstream_model": "shared-up", "shared": true,
+			}, actor.headers)
+			want := http.StatusForbidden
+			if actor.canShare {
+				want = http.StatusCreated
+			}
+			if res.Code != want {
+				t.Fatalf("create shared model = %d, want %d (body %s)", res.Code, want, res.Body.String())
+			}
+
+			res = makeRequest(t, h.engine, http.MethodDelete, modelsPath, gin.H{
+				"key_id": ownKeyID, "alias": "own-" + actor.name,
+			}, actor.headers)
+			if res.Code != http.StatusOK {
+				t.Fatalf("delete own model = %d (body %s)", res.Code, res.Body.String())
+			}
+		})
+	}
+
+	res = makeRequest(t, h.engine, http.MethodGet, modelsPath, nil, victim.headers)
+	rows, _ := decodeBody(t, res)["models"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["upstream_model"] != "victim-up" {
+		t.Fatalf("victim model after cross-owner attempts = %v, want unchanged victim-up", rows)
+	}
+}
+
 // TestDBAdminProviderModels_CreateOwnsKey pins the hierarchy: creating a model
 // creates the key that serves it, and removing the model removes that key.
 func TestDBAdminProviderModels_CreateOwnsKey(t *testing.T) {
@@ -570,6 +691,9 @@ func TestDBAdminProviderModels_CreateOwnsKey(t *testing.T) {
 	if model["alias"] != "m/1" || model["upstream_model"] != "up" {
 		t.Fatalf("created model = %v, want the requested alias/upstream", model)
 	}
+	if actions := keyAuditActions(t, h, keyID); len(actions) != 1 || actions[0] != "key.create" {
+		t.Fatalf("model create audit = %v, want [key.create]", actions)
+	}
 
 	res = makeRequest(t, h.engine, http.MethodGet, keysPath(""), nil, user.headers)
 	keys, _ := decodeBody(t, res)["keys"].([]any)
@@ -588,6 +712,10 @@ func TestDBAdminProviderModels_CreateOwnsKey(t *testing.T) {
 	res = makeRequest(t, h.engine, http.MethodGet, keysPath(""), nil, user.headers)
 	if keys, _ := decodeBody(t, res)["keys"].([]any); len(keys) != 0 {
 		t.Fatalf("keys after model delete = %v, want the model's key removed", keys)
+	}
+	if actions := keyAuditActions(t, h, keyID); len(actions) != 2 ||
+		actions[0] != "key.create" || actions[1] != "key.delete" {
+		t.Fatalf("model delete audit = %v, want [key.create key.delete]", actions)
 	}
 
 	// A provider that needs no credential creates an auth-none key.
@@ -625,6 +753,8 @@ func TestDBAdminProviderModels_MultiKeyModel(t *testing.T) {
 	if first["key_id"] == second["key_id"] {
 		t.Fatalf("two keys of one model share id %v", first["key_id"])
 	}
+	firstID, _ := first["key_id"].(string)
+	secondID, _ := second["key_id"].(string)
 
 	rows := func() []any {
 		t.Helper()
@@ -660,6 +790,10 @@ func TestDBAdminProviderModels_MultiKeyModel(t *testing.T) {
 	if got := rows(); len(got) != 1 {
 		t.Fatalf("rows after removing one key = %v, want one", got)
 	}
+	if actions := keyAuditActions(t, h, secondID); len(actions) != 2 ||
+		actions[0] != "key.create" || actions[1] != "key.delete" {
+		t.Fatalf("detached key audit = %v, want [key.create key.delete]", actions)
+	}
 
 	// Removing the model removes every remaining key.
 	res = makeRequest(t, h.engine, http.MethodDelete, modelsPath, gin.H{
@@ -674,6 +808,10 @@ func TestDBAdminProviderModels_MultiKeyModel(t *testing.T) {
 	res = makeRequest(t, h.engine, http.MethodGet, keysPath(""), nil, user.headers)
 	if keys, _ := decodeBody(t, res)["keys"].([]any); len(keys) != 0 {
 		t.Fatalf("keys after removing the model = %v, want none", keys)
+	}
+	if actions := keyAuditActions(t, h, firstID); len(actions) != 2 ||
+		actions[0] != "key.create" || actions[1] != "key.delete" {
+		t.Fatalf("aggregate model delete audit = %v, want [key.create key.delete]", actions)
 	}
 }
 
@@ -703,6 +841,9 @@ func TestDBAdminKeys_ShareToggle(t *testing.T) {
 		t.Fatalf("shared key = %v, want an ownerless key keeping the credential", shared)
 	}
 	sharedID, _ := shared["id"].(string)
+	if actions := keyAuditActions(t, h, keyID); len(actions) == 0 || actions[len(actions)-1] != "key.delete" {
+		t.Fatalf("share audit on original key = %v, want trailing key.delete", actions)
+	}
 
 	res = makeRequest(t, h.engine, http.MethodGet, modelsPath, nil, bearer(h.token))
 	rows, _ := decodeBody(t, res)["models"].([]any)
@@ -716,6 +857,9 @@ func TestDBAdminKeys_ShareToggle(t *testing.T) {
 	}
 	if owner := decodeBody(t, res)["owner_id"]; owner != h.superuser.ID {
 		t.Fatalf("unshared owner = %v, want %s", owner, h.superuser.ID)
+	}
+	if actions := keyAuditActions(t, h, sharedID); len(actions) == 0 || actions[len(actions)-1] != "key.delete" {
+		t.Fatalf("unshare audit on shared key = %v, want trailing key.delete", actions)
 	}
 
 	user := prepareKeyActor(t, h, "share-user", auth.RoleUser)

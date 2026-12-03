@@ -24,6 +24,11 @@ bin/
 stats*.jsonl
 *.exe~
 
+# local secrets and Cloudflare credentials
+.env
+.env.*
+.cloudflare/
+
 # local model catalog + custom provider keys (regenerate: scripts/scrape_playground_models.py)
 internal/models/playground_models.json
 internal/models/secrets.json

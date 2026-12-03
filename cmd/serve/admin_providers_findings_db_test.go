@@ -321,6 +321,107 @@ func TestDBAdminProviders_AuthUpdateSkipsForeignKeys(t *testing.T) {
 	}
 }
 
+// TestDBAdminProviders_PersonalAliasOutranksSharedInView proves provider-level
+// projection follows request routing precedence: when a personal and a shared
+// mapping share an alias, the caller sees its own mapping, never the shared
+// upstream configuration.
+func TestDBAdminProviders_PersonalAliasOutranksSharedInView(t *testing.T) {
+	h := newDBAdminHarness(t)
+	const providerID = "shared-alias-overlap"
+	createDBProvider(t, h, gin.H{
+		"id": providerID, "name": "Shared alias overlap", "protocol": "openai-chat",
+		"base_url": "https://shared-alias-overlap.example/v1", "enabled": true,
+	})
+	user := prepareKeyActor(t, h, "shared-alias-user", auth.RoleUser)
+
+	keys := []struct {
+		id       string
+		ownerID  string
+		name     string
+		upstream string
+		position int
+	}{
+		{id: "00000000-0000-0000-0000-000000000001", name: "operator", upstream: "shared-upstream", position: 1},
+		{id: "ffffffff-ffff-ffff-ffff-ffffffffffff", ownerID: user.userID, name: "personal", upstream: "personal-upstream", position: 2},
+	}
+	for _, key := range keys {
+		if _, err := h.pool.Exec(t.Context(), `
+			INSERT INTO provider_keys (id, provider_id, owner_id, name, auth_scheme)
+			VALUES ($1::uuid, $2, NULLIF($3, '')::uuid, $4, 'none')`,
+			key.id, providerID, key.ownerID, key.name); err != nil {
+			t.Fatalf("insert %s key: %v", key.name, err)
+		}
+		if _, err := h.pool.Exec(t.Context(), `
+			INSERT INTO key_models (key_id, alias, upstream_model, legacy_position)
+			VALUES ($1::uuid, 'overlap', $2, $3)`, key.id, key.upstream, key.position); err != nil {
+			t.Fatalf("insert %s model: %v", key.name, err)
+		}
+	}
+
+	res := makeRequest(t, h.engine, http.MethodGet, providersAPIPath(providerID), nil, user.headers)
+	if res.Code != http.StatusOK {
+		t.Fatalf("user get provider = %d (body %s)", res.Code, res.Body.String())
+	}
+	models, _ := decodeBody(t, res)["models"].([]any)
+	if len(models) != 1 {
+		t.Fatalf("user models = %v, want one alias", models)
+	}
+	model := models[0].(map[string]any)
+	if model["upstream_model"] != "personal-upstream" {
+		t.Fatalf("user model = %v, want the personal upstream", model)
+	}
+	if bytes.Contains(res.Body.Bytes(), []byte("shared-upstream")) {
+		t.Fatalf("user provider view leaked the shared upstream: %s", res.Body.String())
+	}
+}
+
+// TestDBAdminProviders_SharedWildcardHidesUpstream proves a shared wildcard
+// keeps its callable pattern but still redacts the operator's upstream and
+// fallbacks from a regular user.
+func TestDBAdminProviders_SharedWildcardHidesUpstream(t *testing.T) {
+	h := newDBAdminHarness(t)
+	const providerID = "shared-wildcard"
+	createDBProvider(t, h, gin.H{
+		"id": providerID, "name": "Shared wildcard", "protocol": "openai-chat",
+		"base_url": "https://shared-wildcard.example/v1", "enabled": true,
+	})
+	shared := createDBProviderKey(t, h, providerID, gin.H{
+		"name": "operator wildcard", "auth_scheme": "none", "owner_id": nil,
+	})
+	sharedID, _ := shared["id"].(string)
+	res := makeRequest(t, h.engine, http.MethodPut,
+		providersAPIPath(providerID)+"/keys/"+sharedID+"/models", gin.H{
+			"models": []gin.H{{
+				"alias": "operator/*", "upstream_model": "operator-upstream/*",
+				"fallbacks": []string{"operator/fallback"},
+			}},
+		}, bearer(h.token))
+	if res.Code != http.StatusOK {
+		t.Fatalf("write shared wildcard = %d (body %s)", res.Code, res.Body.String())
+	}
+
+	user := prepareKeyActor(t, h, "shared-wildcard-user", auth.RoleUser)
+	res = makeRequest(t, h.engine, http.MethodGet, providersAPIPath(providerID), nil, user.headers)
+	if res.Code != http.StatusOK {
+		t.Fatalf("user get provider = %d (body %s)", res.Code, res.Body.String())
+	}
+	models, _ := decodeBody(t, res)["models"].([]any)
+	if len(models) != 1 {
+		t.Fatalf("user models = %v, want the shared wildcard", models)
+	}
+	model := models[0].(map[string]any)
+	if model["alias"] != "operator/*" || model["upstream_model"] != "" {
+		t.Fatalf("user wildcard = %v, want the pattern with no upstream", model)
+	}
+	if fallbacks, _ := model["fallbacks"].([]any); len(fallbacks) != 0 {
+		t.Fatalf("user wildcard fallbacks = %v, want none", fallbacks)
+	}
+	if bytes.Contains(res.Body.Bytes(), []byte("operator-upstream")) ||
+		bytes.Contains(res.Body.Bytes(), []byte("operator/fallback")) {
+		t.Fatalf("user provider view leaked shared wildcard configuration: %s", res.Body.String())
+	}
+}
+
 // TestDBAdminProviders_TestEndpointUsesDatabaseRow proves Test Connection routes
 // to the database provider instead of 404ing against the file store.
 func TestDBAdminProviders_TestEndpointUsesDatabaseRow(t *testing.T) {

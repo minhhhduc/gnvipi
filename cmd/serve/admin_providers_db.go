@@ -141,12 +141,15 @@ func publicSharedModels(providerID, userID string, rows []providerstore.KeyModel
 	}
 	for i := range view.Models {
 		model := &view.Models[i]
-		// Wildcard patterns are patterns, not selectable ids; they keep their
-		// shape and are left to the resolver's pattern rules.
-		if personal[model.Alias] || strings.HasSuffix(model.Alias, "/*") {
+		if personal[model.Alias] {
 			continue
 		}
-		model.Alias = providerstore.PublicModelID(providerID, model.Alias)
+		// Wildcard patterns are patterns, not selectable ids, so they keep
+		// their shape. Their upstream and fallbacks are still the operator's
+		// configuration and stay redacted like an exact shared mapping.
+		if !strings.HasSuffix(model.Alias, "/*") {
+			model.Alias = providerstore.PublicModelID(providerID, model.Alias)
+		}
 		model.UpstreamModel = ""
 		model.Fallbacks = nil
 		model.FallbackStatuses = nil

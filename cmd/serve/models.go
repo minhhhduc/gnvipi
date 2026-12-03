@@ -266,7 +266,12 @@ func buildCatalog(prefs *modelPrefs, getNvidiaModels func() []*cliproxy.ModelInf
 				p := current.provider
 				m := current.mapping
 				alias := m.Alias
-				if alias == "" || m.Hidden || prefs.isHidden(alias) {
+				publicID := p.ID + "/" + alias
+				// The catalog advertises publicID, so that is the mask key the
+				// console writes. Keep accepting the bare alias for older files.
+				if alias == "" || m.Hidden ||
+					prefs.isHidden(alias) || prefs.isHidden(publicID) ||
+					prefs.isDeleted(alias) || prefs.isDeleted(publicID) {
 					continue
 				}
 				if m.UpstreamModel != "" && !strings.Contains(m.UpstreamModel, "*") && prefs.isHidden(m.UpstreamModel) {
@@ -285,7 +290,6 @@ func buildCatalog(prefs *modelPrefs, getNvidiaModels func() []*cliproxy.ModelInf
 					ownedBy = p.ID
 				}
 
-				publicID := p.ID + "/" + alias
 				capsCopy := pCaps
 				entry := gatewayModel{
 					Type:             "model",

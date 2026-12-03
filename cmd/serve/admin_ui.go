@@ -10,11 +10,11 @@ import (
 )
 
 // consolePages are the clean root paths the SPA serves; the dashboard is "/".
-var consolePages = []string{"playground", "api", "models", "config", "chromes", "tokens", "users", "usage", "audit"}
+var consolePages = []string{"playground", "api", "models", "docs", "config", "chromes", "tokens", "users", "usage", "audit"}
 
 // legacyConsolePaths maps the old ?page= values to their clean path.
 var legacyConsolePaths = map[string]string{
-	"stats": "/", "playground": "/playground", "api": "/api", "models": "/models",
+	"stats": "/", "playground": "/playground", "api": "/api", "models": "/models", "docs": "/docs",
 	"config": "/config", "chromes": "/chromes", "tokens": "/tokens", "users": "/users",
 	"usage": "/usage", "audit": "/audit",
 }

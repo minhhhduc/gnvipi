@@ -1114,6 +1114,10 @@ func handleAdminProviderModelCreate(state *authState) gin.HandlerFunc {
 			}
 			return
 		}
+		if err := writeKeyAudit(ctx, tx, adminIdentityOf(c), "key.create", record.ID, record.OwnerID, record.ID, record.ProviderID, c.ClientIP(), keyAuditDetails(&record)); err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "write key audit failed")
+			return
+		}
 		if err := tx.Commit(ctx); err != nil {
 			adminAPIError(c, http.StatusInternalServerError, "internal_error", "commit model transaction failed")
 			return
@@ -1241,7 +1245,7 @@ func handleAdminProviderModelUpsert(state *authState) gin.HandlerFunc {
 			switch {
 			case errors.Is(err, providerstore.ErrInvalidConfig):
 				adminFieldError(c, http.StatusUnprocessableEntity, "models", strings.TrimPrefix(err.Error(), "providerstore: "))
-			case errors.Is(err, providerstore.ErrKeyModelNotFound):
+			case errors.Is(err, providerstore.ErrKeyModelNotFound), isInvalidUUID(err):
 				adminNotFoundResponse(c)
 			case errors.As(err, &pgErr) && pgErr.Code == "23503":
 				// The key vanished between the reach check and the write.
@@ -1321,6 +1325,10 @@ func handleAdminProviderModelDelete(state *authState) gin.HandlerFunc {
 					return
 				}
 				if remaining == 0 {
+					if err := writeKeyAudit(ctx, tx, identity, "key.delete", rec.ID, rec.OwnerID, rec.ID, rec.ProviderID, c.ClientIP(), keyAuditDetails(rec)); err != nil {
+						adminAPIError(c, http.StatusInternalServerError, "internal_error", "write key audit failed")
+						return
+					}
 					if err := providerstore.DeleteProviderKey(ctx, tx, providerID, rec.ID); err != nil {
 						adminKeyStoreError(c, err)
 						return
@@ -1364,6 +1372,10 @@ func handleAdminProviderModelDelete(state *authState) gin.HandlerFunc {
 			return
 		}
 		if remaining == 0 {
+			if err := writeKeyAudit(ctx, tx, identity, "key.delete", record.ID, record.OwnerID, record.ID, record.ProviderID, c.ClientIP(), keyAuditDetails(&record)); err != nil {
+				adminAPIError(c, http.StatusInternalServerError, "internal_error", "write key audit failed")
+				return
+			}
 			if err := providerstore.DeleteProviderKey(ctx, tx, providerID, record.ID); err != nil {
 				adminKeyStoreError(c, err)
 				return
@@ -1428,6 +1440,10 @@ func handleAdminKeyShare(state *authState) gin.HandlerFunc {
 			default:
 				adminKeyStoreError(c, err)
 			}
+			return
+		}
+		if err := writeKeyAudit(ctx, tx, identity, "key.delete", record.ID, record.OwnerID, record.ID, record.ProviderID, c.ClientIP(), keyAuditDetails(&record)); err != nil {
+			adminAPIError(c, http.StatusInternalServerError, "internal_error", "write key audit failed")
 			return
 		}
 		action := "key.share"

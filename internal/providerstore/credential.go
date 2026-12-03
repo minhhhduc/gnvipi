@@ -98,6 +98,10 @@ func ResolveKeyCredential(ctx context.Context, key KeyRow, keyring *Keyring, ref
 	}
 }
 
+// ValidateKeyEnvName exposes the key_env allowlist to admin endpoints that
+// accept caller-supplied provider definitions before resolving credentials.
+func ValidateKeyEnvName(name string) error { return validateKeyEnvName(name) }
+
 // validateKeyEnvName confines key_env to operator-provisioned credential
 // variables. Without this allowlist a key could read GNVIPI_MASTER_KEY,
 // database DSNs or admin tokens and send them upstream.

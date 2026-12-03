@@ -258,8 +258,8 @@ var adminRoutePermissions = map[string]adminPermission{
 	"GET /admin/api/providers/:id":   {roles: allowed(auth.RoleSuperuser, auth.RoleAdmin, auth.RoleUser)},
 
 	// Provider keys and their model aliases. Role admission is coarse on
-	// purpose: reach is per row (a user only ever sees its own keys, an admin
-	// may only disable a foreign one), so the handlers enforce ownership.
+	// purpose: the handlers enforce per-row ownership. Personal keys belong only
+	// to their owner; shared keys are manageable only by superuser-level roles.
 	"GET /admin/api/providers/:id/keys":                        {roles: allowed(auth.RoleSuperuser, auth.RoleAdmin, auth.RoleUser)},
 	"POST /admin/api/providers/:id/keys":                       {roles: allowed(auth.RoleSuperuser, auth.RoleAdmin, auth.RoleUser)},
 	"GET /admin/api/providers/:id/keys/:keyID":                 {roles: allowed(auth.RoleSuperuser, auth.RoleAdmin, auth.RoleUser)},

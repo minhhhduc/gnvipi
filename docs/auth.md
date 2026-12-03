@@ -52,11 +52,11 @@ Every database-mode start ensures the account `gnvipi` exists:
 - If `GNVIPI_ROOT_PASSWORD` is set, the account is created with that password
   and no forced change. That variable is the way to own the password from the
   environment.
-- Otherwise the account is created with the documented default password
-  `gnvipi` and `must_change_password`, so the first sign-in must choose a real
-  password before any other admin route answers. The startup log warns while
-  the default is still in use. The login policy refuses a password containing
-  the username, so only the seed can ever set that default.
+- `GNVIPI_ROOT_PASSWORD` is required when the account is first seeded,
+  including `docker-compose.yml`; startup fails when it is unset and no root
+  account exists. There is no repository default password.
+- Once the root account exists, later starts do not need the variable; the
+  stored password is never rewritten.
 - An account named `gnvipi` that already exists with another role is promoted
   to root, keeping its password. An existing root row is never rewritten, so a
   password set in the console survives restarts.
@@ -127,10 +127,10 @@ lists what superuser, admin and user reach.
 | Own sessions, password, gateway tokens | yes | yes | yes |
 | See own user record; reset own password | yes | yes | yes |
 | List provider metadata | yes | yes | yes |
-| List provider keys | own + shared | own + shared | own only |
+| List provider keys | own + shared | own only | own only |
 | Create/update/delete own keys | yes | yes | yes |
 | Create shared keys | yes | no | no |
-| Write `key_ref` keys | own keys | own keys | no |
+| Write new `key_ref` keys | no | no | no |
 | Create/update/delete providers | yes | yes | no |
 | Models and stats | yes | yes | yes |
 | Own automode/cycle settings | yes | yes | yes |
@@ -145,10 +145,11 @@ Notes:
 - Every signed-in role polls stats after any mandatory password change. User
   accounts see only their own request events on Dashboard and Usage log,
   including historical frames; global model and traffic aggregates stay hidden.
-- An admin can read the metadata of its own keys and of shared keys, but cannot
-  read a secret. Key rows are strictly owner-scoped: no account, root included,
-  may read, change, disable, test, reveal or delete another owner's key. Shared
-  keys are created and fully managed by a superuser. No user owns them.
+- An admin can read the metadata of its own keys, plus shared-key metadata
+  projected into a legacy provider view. The key-management API admits admins
+  only to their own rows. Key rows are strictly owner-scoped: no account, root
+  included, may read, change, disable, test, reveal or delete another owner's
+  key. Shared keys are created and fully managed by superuser-level roles.
 - A user may not hold an admin token. Admin tokens require a `read` or `write`
   scope and an expiry; gateway tokens have no scope and may be non-expiring.
 - `must_change_password` blocks every admin API route except login, logout,
@@ -292,8 +293,8 @@ so their requests return 503.
 
 ## Provider secrets
 
-Provider credentials are write-only. The admin API returns metadata, never the
-secret:
+Normal key responses contain metadata, never plaintext. A caller with full
+reach can reveal a stored secret only through the OTP-verified reveal flow:
 
 | Field | Meaning |
 |---|---|
@@ -304,7 +305,10 @@ Stored secrets are encrypted with AES-256-GCM before insertion. The 12-byte
 nonce, ciphertext and key version are separate columns. The additional
 authenticated data binds the key ID, owner scope, auth scheme and key version,
 so moving a ciphertext to another key, owner, scheme or version does not
-decrypt. There is no plaintext secret column and no read-back endpoint.
+decrypt. There is no plaintext secret column. Reveal requires a fresh,
+single-use six-digit code sent to the key owner's email; shared keys send it to
+the requesting superuser. Codes expire after five minutes and five failed
+attempts.
 
 ### Credential sources
 
@@ -344,7 +348,7 @@ header secrets are the raw token value.
 
 | Variable | Meaning |
 |---|---|
-| `GNVIPI_ROOT_PASSWORD` | Password for the built-in root account at first seed. Without it the account uses the default `gnvipi` and must change it at sign-in. |
+| `GNVIPI_ROOT_PASSWORD` | Password for the built-in root account at first seed. Required when no root account exists, including in `docker-compose.yml`. |
 | `GNVIPI_MASTER_KEY` | Base64-encoded 32-byte key. Required in database mode. |
 | `GNVIPI_MASTER_KEY_VERSION` | Positive integer version; defaults to `1`. Encryption always uses this version. |
 | `GNVIPI_MASTER_KEY_PREVIOUS` | Comma-separated `version:base64` pairs accepted for decryption. |

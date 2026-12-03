@@ -37,6 +37,7 @@ function user(id: string, role: AdminUser["role"]): AdminUser {
   };
 }
 
+const root = user("root-1", "root");
 const superuser = user("superuser-1", "superuser");
 const admin = user("admin-1", "admin");
 const regular = user("user-1", "user");
@@ -142,7 +143,10 @@ describe("secret masking", () => {
 });
 
 describe("role gates", () => {
-  it("limits reach to own keys and gives superusers shared-key access", () => {
+  it("limits reach to own keys and gives superuser-level roles shared-key access", () => {
+    expect(keyReach(root, key({ owner_id: root.id }))).toBe("full");
+    expect(keyReach(root, key({ owner_id: null }))).toBe("full");
+    expect(keyReach(root, key({ owner_id: regular.id }))).toBe("none");
     expect(keyReach(superuser, key({ owner_id: superuser.id }))).toBe("full");
     expect(keyReach(superuser, key({ owner_id: null }))).toBe("full");
     expect(keyReach(superuser, key({ owner_id: regular.id }))).toBe("none");
