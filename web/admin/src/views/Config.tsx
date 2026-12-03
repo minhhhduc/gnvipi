@@ -246,7 +246,7 @@ export function ConfigView({ user }: { user: AdminUser }) {
         </Card>
       )}
 
-      <div class="mb-3 grid grid-cols-2 gap-3">
+      <div class="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Card>
           <CardHead title="Auto model"><Saved state={autoState} /></CardHead>
           <div class="px-[15px] py-3.5">
@@ -292,7 +292,7 @@ export function ConfigView({ user }: { user: AdminUser }) {
         <CardHead title="Model cycle" sub={`${(cycle.models || []).length} of ${cyclePool.length} selected · selected list always visible`}>
           <Saved state={cycleState} />
         </CardHead>
-        <div class="grid grid-cols-2 gap-4 px-[15px] py-3.5">
+        <div class="grid grid-cols-1 gap-4 px-[15px] py-3.5 sm:grid-cols-2">
           <div>
             <h3 class="mb-2 text-xs font-semibold uppercase tracking-[0.05em] text-dim">Selected (priority order)</h3>
             {(cycle.models || []).map((model, i) => (

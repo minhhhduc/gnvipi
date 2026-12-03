@@ -136,7 +136,8 @@ export function AuditView({ user }: { user: AdminUser }) {
             body={filtering ? "No loaded entry matches the filter." : "No audit events have been recorded yet."}
           />
         ) : (
-          <table class="table">
+          <div class="overflow-x-auto">
+            <table class="table min-w-[40rem]">
             <thead>
               <tr>
                 <th>Time</th>
@@ -166,6 +167,7 @@ export function AuditView({ user }: { user: AdminUser }) {
               ))}
             </tbody>
           </table>
+          </div>
         )}
 
         <Pager

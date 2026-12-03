@@ -59,6 +59,32 @@ function ThemeSwitch() {
   );
 }
 
+let mobileMenuDismissInstalled = false;
+
+/** Close any open mobile menu on outside click or Escape (once per page). */
+function installMobileMenuDismiss(): void {
+  if (mobileMenuDismissInstalled || typeof document === "undefined") {
+    return;
+  }
+  mobileMenuDismissInstalled = true;
+  document.addEventListener("mousedown", (event) => {
+    const target = event.target as Node;
+    document.querySelectorAll<HTMLDetailsElement>("details[data-mobile-menu]").forEach((menu) => {
+      if (menu.open && !menu.contains(target)) {
+        menu.open = false;
+      }
+    });
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") {
+      return;
+    }
+    document.querySelectorAll<HTMLDetailsElement>("details[data-mobile-menu]").forEach((menu) => {
+      menu.open = false;
+    });
+  });
+}
+
 export function Shell({
   page,
   user,
@@ -70,10 +96,10 @@ export function Shell({
   onLogout?: () => void;
   children: ComponentChildren;
 }) {
+  installMobileMenuDismiss();
   const { navigate } = useGateway();
   const displayName = user.display_name.trim() || user.username;
   const currentLabel = [...CONSOLE_NAV, ...ADMIN_NAV, { page: "docs" as Page, label: "Docs" }].find((item) => item.page === page)?.label ?? "Console";
-
   const link = (item: { page: Page; label: string }) => (
     <a
       key={item.page}
@@ -110,23 +136,28 @@ export function Shell({
             <span>/</span>
             <b class="truncate font-semibold text-fg">{currentLabel}</b>
           </div>
-          <details class="relative md:hidden">
+          <details class="relative md:hidden" data-mobile-menu>
             <summary class="btn btn-sm list-none" aria-label="Menu">Menu</summary>
-            <div class="absolute right-0 top-9 z-40 w-[14rem] rounded-lg border border-line bg-panel p-2 shadow-lg">
-              <div class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Console</div>
-              {CONSOLE_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item))}
-              {ADMIN_NAV.some((item) => pageAllowed(item.page, user.role)) && (
-                <div class="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Admin</div>
-              )}
-              {ADMIN_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item))}
+            <div class="absolute right-0 top-9 z-40 w-[min(14rem,calc(100vw-1.5rem))] rounded-lg border border-line bg-panel p-2 shadow-lg">
+              <div class="px-2 pb-2 md:hidden"><HealthPill /></div>
+              <div onClick={(event) => { const menu = (event.currentTarget as Element).closest("details"); if (menu) (menu as HTMLDetailsElement).open = false; }}>
+                <div class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Console</div>
+                {CONSOLE_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item))}
+                {ADMIN_NAV.some((item) => pageAllowed(item.page, user.role)) && (
+                  <div class="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Admin</div>
+                )}
+                {ADMIN_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => link(item))}
+                <div class="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Account</div>
+                {link({ page: "docs", label: "Docs" })}
+              </div>
             </div>
           </details>
           <div class="ml-auto flex shrink-0 items-center gap-2">
             <span class="hidden md:block"><HealthPill /></span>
-            {link({ page: "docs", label: "Docs" })}
+            <span class="hidden sm:block">{link({ page: "docs", label: "Docs" })}</span>
             <span class="hidden max-w-[12em] truncate text-xs text-dim md:block" title={displayName}>{displayName}</span>
-            <span class="chip capitalize">{user.role}</span>
-            <ThemeSwitch />
+            <span class="chip hidden capitalize sm:inline-flex">{user.role}</span>
+            <span class="hidden sm:block"><ThemeSwitch /></span>
             {onLogout && <button type="button" class="btn btn-sm" onClick={onLogout}>Sign out</button>}
           </div>
         </div>

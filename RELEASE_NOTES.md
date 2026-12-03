@@ -7,6 +7,10 @@ This release marks the evolution of `gnvipi` from a specialized NVIDIA Playgroun
 ---
 ## Fixes
 
+- **Admin responsive (#496, #497):** the header keeps only the menu, Sign out
+  and the current page at phone widths, the mobile menu closes on navigation,
+  outside click and Escape, forms collapse to one column, and the request,
+  audit and user tables scroll inside their card instead of clipping columns.
 - **Access-log failure detail (#484):** A failed request now carries its
   normalized `error_kind`, the upstream `upstream_status` and a scrubbed,
   bounded `error_message` next to `error`, so a hung upstream, an upstream

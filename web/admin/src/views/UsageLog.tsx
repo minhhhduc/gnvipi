@@ -172,7 +172,8 @@ export function UsageLogView() {
         {logEvents.length === 0 ? (
           <Empty title="No requests yet" body="The log fills as soon as traffic arrives." />
         ) : (
-          <table class="table">
+          <div class="overflow-x-auto">
+            <table class="table min-w-[48rem]">
             <thead>
               <tr>
                 {requestHeader("time", "Time")}
@@ -202,6 +203,7 @@ export function UsageLogView() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
         {logEvents.length > 0 && (() => {
           // Label the frame the rows actually came from while the next fetch is in flight.
