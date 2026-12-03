@@ -68,6 +68,7 @@ func currentAdminRouteMatrix() map[string]uint8 {
 		"PUT /admin/api/providers/:id/keys/:keyID":                 permissionAll,
 		"DELETE /admin/api/providers/:id/keys/:keyID":              permissionAll,
 		"POST /admin/api/providers/:id/keys/:keyID/test":           permissionAll,
+		"PUT /admin/api/providers/:id/keys/:keyID/owner":           permissionAll,
 		"POST /admin/api/providers/:id/keys/:keyID/reveal/request": permissionAll,
 		"POST /admin/api/providers/:id/keys/:keyID/reveal":         permissionAll,
 		"GET /admin/api/providers/:id/keys/:keyID/models":          permissionAll,

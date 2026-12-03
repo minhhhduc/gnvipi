@@ -200,3 +200,69 @@ func TestUpsertKeyModelMovesBetweenSharedKeys(t *testing.T) {
 		t.Fatalf("shared alias collision error = %v, want ErrDuplicateSharedAlias", err)
 	}
 }
+
+// TestCopyKeyToOwnerReencryptsAndMovesModels pins the share transition:
+// ownership is part of the AAD, so the credential is re-encrypted into a new
+// row and the model rows follow it.
+func TestCopyKeyToOwnerReencryptsAndMovesModels(t *testing.T) {
+	dsn := integrationDSN(t)
+	integrationEnsureSchema(t, dsn)
+	pool := integrationPool(t, dsn)
+	ctx := t.Context()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin transaction: %v", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }() //nolint:errcheck // best-effort rollback
+
+	suffix := strings.ReplaceAll(integrationUUID(t, ctx, pool), "-", "")[:12]
+	providerID := "sh-" + suffix
+	modelcrudProvider(t, ctx, tx, providerID)
+	owner := modelcrudUser(t, ctx, tx, "sh-owner-"+suffix)
+	ring := testKeyring(t)
+	keyID := integrationUUID(t, ctx, pool)
+	original := sealKey(t, ring, KeyRow{
+		ID: keyID, ProviderID: providerID, OwnerID: owner, Name: "sh-key", Enabled: true, AuthScheme: SchemeBearer,
+	}, []byte("sk-shared"))
+	if original.OwnerID != owner {
+		t.Fatalf("sealed key owner = %q", original.OwnerID)
+	}
+	inserted, err := InsertProviderKey(ctx, tx, original)
+	if err != nil {
+		t.Fatalf("insert key: %v", err)
+	}
+	if err := UpsertKeyModel(ctx, tx, inserted.KeyRow, "", "", KeyModel{Alias: "m", UpstreamModel: "up"}); err != nil {
+		t.Fatalf("insert model: %v", err)
+	}
+
+	copied, err := CopyKeyToOwner(ctx, tx, inserted.KeyRow, "", "shared-name", ring)
+	if err != nil {
+		t.Fatalf("copy key to shared: %v", err)
+	}
+	if copied.OwnerID != "" || copied.ID == inserted.ID || !copied.HasSecret() {
+		t.Fatalf("copied key = %+v, want a fresh ownerless key with a secret", copied)
+	}
+	credential, err := ResolveKeyCredential(ctx, copied.KeyRow, ring, nil)
+	if err != nil || credential.Raw != "sk-shared" {
+		t.Fatalf("copied credential = %+v, %v; want the original plaintext", credential, err)
+	}
+	if models := modelcrudModels(t, ctx, tx, copied.KeyRow); len(models) != 1 || models[0].Alias != "m" {
+		t.Fatalf("copied key models = %+v, want the moved model", models)
+	}
+	if _, err := GetProviderKey(ctx, tx, providerID, inserted.ID, false); !errors.Is(err, ErrKeyNotFound) {
+		t.Fatalf("original key still readable: %v", err)
+	}
+
+	// Shared -> owned goes back to the acting user and keeps the credential.
+	back, err := CopyKeyToOwner(ctx, tx, copied.KeyRow, owner, "owned-name", ring)
+	if err != nil {
+		t.Fatalf("copy key back to owned: %v", err)
+	}
+	if back.OwnerID != owner {
+		t.Fatalf("owned key owner = %q, want %q", back.OwnerID, owner)
+	}
+	credential, err = ResolveKeyCredential(ctx, back.KeyRow, ring, nil)
+	if err != nil || credential.Raw != "sk-shared" {
+		t.Fatalf("owned credential = %+v, %v; want the original plaintext", credential, err)
+	}
+}

@@ -266,6 +266,7 @@ var adminRoutePermissions = map[string]adminPermission{
 	"PUT /admin/api/providers/:id/keys/:keyID":                 {roles: allowed(auth.RoleSuperuser, auth.RoleAdmin, auth.RoleUser)},
 	"DELETE /admin/api/providers/:id/keys/:keyID":              {roles: allowed(auth.RoleSuperuser, auth.RoleAdmin, auth.RoleUser)},
 	"POST /admin/api/providers/:id/keys/:keyID/test":           {roles: allowed(auth.RoleSuperuser, auth.RoleAdmin, auth.RoleUser)},
+	"PUT /admin/api/providers/:id/keys/:keyID/owner":           {roles: allowed(auth.RoleSuperuser, auth.RoleAdmin, auth.RoleUser)},
 	"POST /admin/api/providers/:id/keys/:keyID/reveal/request": {roles: allowed(auth.RoleSuperuser, auth.RoleAdmin, auth.RoleUser)},
 	"POST /admin/api/providers/:id/keys/:keyID/reveal":         {roles: allowed(auth.RoleSuperuser, auth.RoleAdmin, auth.RoleUser)},
 	"GET /admin/api/providers/:id/keys/:keyID/models":          {roles: allowed(auth.RoleSuperuser, auth.RoleAdmin, auth.RoleUser)},
