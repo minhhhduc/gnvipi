@@ -30,7 +30,12 @@ func TestGatewayV2CycleCancellationRecordsOnce(t *testing.T) {
 	out := httptest.NewRecorder()
 	engine.ServeHTTP(out, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"cycle","messages":[]}`)))
 	after := cycleModelStats()
-	if after.Requests-before.Requests != 1 || after.Errors-before.Errors != 1 {
+	if after.Requests-before.Requests != 1 {
 		t.Fatalf("canceled cycle completion was missing or duplicated: before=%+v after=%+v", before, after)
+	}
+	// The inbound context was canceled: the row is a client abort, recorded
+	// once, and not a gateway error.
+	if after.Errors != before.Errors {
+		t.Fatalf("canceled cycle completion was counted as an error: before=%+v after=%+v", before, after)
 	}
 }
