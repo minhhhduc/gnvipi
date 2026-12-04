@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 mod admin_glue;
 mod d1;
+mod gateway_d1;
 
 pub use d1::D1Db;
 
@@ -168,19 +169,28 @@ async fn route(request: Request, env: &Env) -> Result<Response> {
         return admin_glue::handle_admin(request, env, &method).await;
     }
 
-    let config = match GatewayConfig::from_env(env) {
-        Ok(config) => config,
-        Err(_) => {
-            return error_json(
-                500,
-                "configuration_error",
-                "gateway configuration is missing or invalid",
-            )
-        }
-    };
-
+    let config = GatewayConfig::from_env(env).ok();
+    let db = env.d1("DB").ok().map(D1Db::new);
     let header = request.headers().get("authorization").ok().flatten();
-    if !config.authenticate(bearer_token(header.as_deref()).unwrap_or("")) {
+    let token = bearer_token(header.as_deref()).unwrap_or("");
+
+    // Env keys keep working for local/dev; database `gw_` tokens are the
+    // account-scoped path and resolve the routing owner.
+    let mut owner: Option<String> = None;
+    let mut authorized = config
+        .as_ref()
+        .map(|config| config.authenticate(token))
+        .unwrap_or(false);
+    if !authorized {
+        if let Some(db) = &db {
+            if let Some(record) = gateway_d1::token_user(db, token, now_ms()).await {
+                let _ = gnvipi_store::touch_token(db, &record.id, now_ms()).await;
+                owner = Some(record.user_id.clone());
+                authorized = true;
+            }
+        }
+    }
+    if !authorized {
         return error_json(
             401,
             "authentication_error",
@@ -188,14 +198,44 @@ async fn route(request: Request, env: &Env) -> Result<Response> {
         );
     }
 
-    match (request.method(), request.path().as_str()) {
-        (Method::Get, "/v1/models") => list_models(&config),
-        (Method::Post, "/v1/chat/completions") => proxy_chat(request, &config).await,
+    match (request.method(), path.as_str()) {
+        (Method::Get, "/v1/models") => {
+            list_models(db.as_ref(), owner.as_deref(), config.as_ref()).await
+        }
+        (Method::Post, "/v1/chat/completions") => {
+            proxy_chat(request, env, db.as_ref(), owner.as_deref(), config.as_ref()).await
+        }
         _ => error_json(404, "not_found", "unknown route"),
     }
 }
 
-fn list_models(config: &GatewayConfig) -> Result<Response> {
+fn now_ms() -> i64 {
+    worker::Date::now().as_millis() as i64
+}
+
+async fn list_models(
+    db: Option<&D1Db>,
+    owner: Option<&str>,
+    config: Option<&GatewayConfig>,
+) -> Result<Response> {
+    if let Some(db) = db {
+        if let Ok(entries) = gateway_d1::catalog(db, owner).await {
+            if !entries.is_empty() {
+                let data: Vec<Value> = entries
+                    .into_iter()
+                    .map(|(model, provider)| json!({"id": model, "object": "model", "owned_by": provider}))
+                    .collect();
+                return Response::from_json(&json!({"object": "list", "data": data}));
+            }
+        }
+    }
+    match config {
+        Some(config) => list_models_env(config),
+        None => Response::from_json(&json!({"object": "list", "data": []})),
+    }
+}
+
+fn list_models_env(config: &GatewayConfig) -> Result<Response> {
     let data: Vec<Value> = config
         .model_entries()
         .into_iter()
@@ -204,7 +244,13 @@ fn list_models(config: &GatewayConfig) -> Result<Response> {
     Response::from_json(&json!({"object": "list", "data": data}))
 }
 
-async fn proxy_chat(mut request: Request, config: &GatewayConfig) -> Result<Response> {
+async fn proxy_chat(
+    mut request: Request,
+    env: &Env,
+    db: Option<&D1Db>,
+    owner: Option<&str>,
+    config: Option<&GatewayConfig>,
+) -> Result<Response> {
     let body = request.bytes().await?;
     if body.len() > MAX_BODY_BYTES {
         return error_json(413, "invalid_request", "request body is too large");
@@ -217,6 +263,33 @@ async fn proxy_chat(mut request: Request, config: &GatewayConfig) -> Result<Resp
     if model.is_empty() {
         return error_json(400, "invalid_request", "model is required");
     }
+
+    if let Some(db) = db {
+        match gateway_d1::resolve(env, db, owner, model).await {
+            Ok(Some(upstream)) => {
+                if upstream.protocol != "openai-chat" {
+                    return error_json(
+                        502,
+                        "upstream_protocol_unavailable",
+                        "cross-protocol streaming is not wired for this provider",
+                    );
+                }
+                let mut payload = payload;
+                merge_extra_body(&mut payload, &upstream.extra_body);
+                let body = match serde_json::to_string(&payload) {
+                    Ok(body) => body,
+                    Err(_) => return error_json(500, "internal_error", "could not encode request"),
+                };
+                return send_upstream(body, &upstream.url, &upstream.headers).await;
+            }
+            Ok(None) => {}
+            Err(message) => return error_json(503, "provider_unavailable", &message),
+        }
+    }
+
+    let Some(config) = config else {
+        return error_json(404, "model_not_found", "no provider serves this model");
+    };
     let provider = match config.provider_for(model) {
         Some(provider) => provider,
         None => return error_json(404, "model_not_found", "no provider serves this model"),
@@ -225,17 +298,39 @@ async fn proxy_chat(mut request: Request, config: &GatewayConfig) -> Result<Resp
         Ok(text) => text,
         Err(_) => return error_json(400, "invalid_request", "request body must be UTF-8"),
     };
+    send_upstream(
+        text,
+        &provider.chat_url(),
+        &[(
+            "authorization".into(),
+            format!("Bearer {}", provider.api_key),
+        )],
+    )
+    .await
+}
 
+fn merge_extra_body(payload: &mut Value, extra: &Value) {
+    let (Some(payload), Value::Object(extra)) = (payload.as_object_mut(), extra) else {
+        return;
+    };
+    for (key, value) in extra {
+        if key != "model" && key != "stream" {
+            payload.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    }
+}
+
+async fn send_upstream(body: String, url: &str, headers: &[(String, String)]) -> Result<Response> {
     let mut init = RequestInit::new();
     init.with_method(Method::Post)
-        .with_body(Some(worker::wasm_bindgen::JsValue::from_str(&text)));
-    let mut upstream = Request::new_with_init(&provider.chat_url(), &init)?;
+        .with_body(Some(worker::wasm_bindgen::JsValue::from_str(&body)));
+    let mut upstream = Request::new_with_init(url, &init)?;
     upstream
         .headers_mut()?
         .set("content-type", "application/json")?;
-    upstream
-        .headers_mut()?
-        .set("authorization", &format!("Bearer {}", provider.api_key))?;
+    for (name, value) in headers {
+        upstream.headers_mut()?.set(name, value)?;
+    }
 
     let mut response = Fetch::Request(upstream).send().await?;
     let status = response.status_code();
