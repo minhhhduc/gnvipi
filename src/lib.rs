@@ -9,6 +9,7 @@
 pub mod auth;
 pub mod csrf;
 pub mod gwerr;
+pub mod gwerr_encode;
 pub mod ir;
 pub mod keyring;
 pub mod redact;
