@@ -53,8 +53,3 @@ scripts/Microsoft/
 web/admin/node_modules/
 web/admin/dist/
 web/admin/src/node_modules/
-
-# Rust worker build artifacts
-rust/target/
-rust/build/
-.dev.vars*
