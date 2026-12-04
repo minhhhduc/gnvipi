@@ -9,6 +9,7 @@ Cargo and contains no Go code.
 |---|---|---|
 | `src/sse.rs` | `internal/gateway/sse` | Go suite carried over (10) |
 | `src/gwerr.rs` | `internal/gateway/gwerr` | kind/status mapping and scrubbing (5) |
+| `src/redact.rs` | `internal/gateway/redact` | auth forms, encoded key variants, header values, JSON scrub (9) |
 | `src/lib.rs` | new Worker entry (auth, routing, chat pass-through) | 6 |
 
 ## Build and run locally
@@ -36,6 +37,7 @@ Set them as Worker secrets. `.dev.vars` is gitignored; nothing is committed.
 
 - [x] SSE reader/writer
 - [x] gwerr (kinds, status mapping, scrubbing)
+- [x] redact (auth forms, configured-key variants, JSON)
 - [ ] IR + gwerr + redact
 - [ ] Chat/Messages/Responses adapters (9 combinations)
 - [ ] provider/key/model store over `migrations/`

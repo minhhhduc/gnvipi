@@ -7,6 +7,7 @@
 //! code.
 
 pub mod gwerr;
+pub mod redact;
 pub mod sse;
 
 use serde::Deserialize;
