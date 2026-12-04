@@ -11,8 +11,8 @@ The `web/admin` frontend is unchanged and shared with the released Go server.
 
 | Path | Contents |
 |---|---|
-| `src/lib.rs` | Worker entry: API-key auth, model routing, OpenAI-Chat pass-through |
-| `src/sse.rs` | Port of `internal/gateway/sse` (reader + writer, Go tests carried over) |
+| `crates/worker` | Worker entry: API-key auth, model routing, OpenAI-Chat pass-through |
+| `crates/stream` | SSE reader/writer |
 | `migrations/` | SQL schema (Postgres), unchanged |
 | `web/admin/` | Admin console, unchanged |
 
@@ -28,8 +28,8 @@ cargo test
 cargo build --release --target wasm32-unknown-unknown
 ```
 
-`worker-build --release` produces the deployable worker bundle (`build/`), which
-`wrangler.jsonc` points at. Deployment is handled by the operator; no
+`worker-build --release` run in `crates/worker` produces the deployable bundle
+(`crates/worker/build/`), which `wrangler.jsonc` points at. Deployment is handled by the operator; no
 credentials live here.
 
 ## Configuration

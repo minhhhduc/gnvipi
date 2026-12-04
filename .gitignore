@@ -56,5 +56,5 @@ web/admin/src/node_modules/
 
 # Rust build artifacts
 /target/
-/build/
+**/build/
 .dev.vars*

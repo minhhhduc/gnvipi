@@ -6,17 +6,6 @@
 //! they are ported; this crate does not depend on any non-Rust application
 //! code.
 
-pub mod adapters_openaichat;
-pub mod auth;
-pub mod csrf;
-pub mod gwerr;
-pub mod gwerr_encode;
-pub mod ir;
-pub mod keyring;
-pub mod redact;
-pub mod sse;
-pub mod ssrf;
-
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

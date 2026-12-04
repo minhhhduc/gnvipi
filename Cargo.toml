@@ -1,25 +1,17 @@
-[package]
-name = "gnvipi"
+[workspace]
+members = [
+	"crates/stream",
+	"crates/protocol",
+	"crates/security",
+	"crates/adapters",
+	"crates/worker",
+]
+resolver = "2"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2021"
-publish = false
-
-[lib]
-crate-type = ["cdylib", "rlib"]
-
-[dependencies]
-worker = "0.9.0"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
-regex = "1"
-aes-gcm = "0.10"
-argon2 = "0.5"
-hmac = "0.12"
-base64 = "0.22"
-getrandom = { version = "0.2", features = ["js"] }
-url = "2"
-subtle = "2"
+license = "MIT"
 
 [profile.release]
 lto = true

@@ -5,27 +5,27 @@ Cargo and contains no Go code.
 
 ## Modules
 
-| Rust | Ported from | Tests |
-|---|---|---|
-| `src/sse.rs` | `internal/gateway/sse` | Go suite carried over (10) |
-| `src/gwerr.rs` | `internal/gateway/gwerr` | kind/status mapping and scrubbing (5) |
-| `src/gwerr_encode.rs` | `internal/gateway/gwerr/encode.go` | 3-protocol error bodies, status, SSE error events (4) |
-| `src/adapters_openaichat.rs` | `internal/gateway/outbound/openaichat` (request) | messages, tool calls/results, image rescue, tools, sampling, response_format (6) |
-| `src/redact.rs` | `internal/gateway/redact` | auth forms, encoded key variants, header values, JSON scrub (9) |
-| `src/ir.rs` | `internal/gateway/ir` (request + reasoning) | protocol, blocks, images, tools, sampling, reasoning mapping (8) |
-| `src/auth.rs` | `internal/auth` (password + tokens) | argon2id PHC with pepper, policy, API tokens, scopes, sessions (8) |
-| `src/keyring.rs` | `internal/providerstore` crypto | AES-256-GCM seal, AAD binding, key rotation (6) |
-| `src/csrf.rs` | `internal/auth/csrf.go` | double-submit tokens, origin/fetch-metadata checks (5) |
-| `src/ssrf.rs` | `internal/gateway/provider` URL policy | scheme/host/port rules, metadata and private-IP bans (5) |
-| `src/lib.rs` | new Worker entry (auth, routing, chat pass-through) | 6 |
+| Crate | Module | Ported from | Tests |
+|---|---|---|---|
+| `crates/stream` | `lib.rs` | `internal/gateway/sse` | 10 |
+| `crates/protocol` | `ir.rs` | `internal/gateway/ir` (request + reasoning) | 8 |
+| `crates/protocol` | `gwerr.rs` | `internal/gateway/gwerr` | 5 |
+| `crates/protocol` | `gwerr_encode.rs` | `internal/gateway/gwerr/encode.go` | 4 |
+| `crates/security` | `auth.rs` | `internal/auth` (password + tokens) | 8 |
+| `crates/security` | `redact.rs` | `internal/gateway/redact` | 9 |
+| `crates/security` | `keyring.rs` | `internal/providerstore` crypto | 6 |
+| `crates/security` | `csrf.rs` | `internal/auth/csrf.go` | 5 |
+| `crates/security` | `ssrf.rs` | `internal/gateway/provider` URL policy | 5 |
+| `crates/adapters` | `openaichat.rs` | `internal/gateway/outbound/openaichat` (request) | 6 |
+| `crates/worker` | `lib.rs` | new Worker entry (auth, routing, chat pass-through) | 6 |
 
 ## Build and run locally
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo test
-cargo build --release --target wasm32-unknown-unknown
-worker-build --release          # deployable bundle under build/
+cargo test --workspace
+cargo check -p gnvipi-worker --target wasm32-unknown-unknown
+(cd crates/worker && worker-build --release)   # bundle: crates/worker/build/
 ```
 
 `wrangler dev` (outside this repo's scope) runs the bundle locally; deployment is

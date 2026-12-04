@@ -8,7 +8,7 @@
 
 use serde_json::{json, Map, Value};
 
-use crate::ir::{Block, BlockType, Message, Request, Role, ToolChoiceMode};
+use gnvipi_protocol::ir::{Block, BlockType, Message, Request, Role, ToolChoiceMode};
 
 /// Encodes one IR request into the Chat Completions wire object.
 pub fn encode_request(request: &Request) -> Value {
@@ -18,8 +18,8 @@ pub fn encode_request(request: &Request) -> Value {
         if let Some(content) = encode_visible_content(&instruction.content, false) {
             messages.push(json!({
                 "role": match instruction.role {
-                    crate::ir::InstructionRole::System => "system",
-                    crate::ir::InstructionRole::Developer => "developer",
+                    gnvipi_protocol::ir::InstructionRole::System => "system",
+                    gnvipi_protocol::ir::InstructionRole::Developer => "developer",
                 },
                 "content": content,
             }));
@@ -225,7 +225,7 @@ fn encode_tools(request: &Request) -> Value {
     Value::Array(tools)
 }
 
-fn encode_tool_choice(choice: &crate::ir::ToolChoice) -> Value {
+fn encode_tool_choice(choice: &gnvipi_protocol::ir::ToolChoice) -> Value {
     match choice.mode {
         ToolChoiceMode::Auto => Value::String("auto".into()),
         ToolChoiceMode::None => Value::String("none".into()),
@@ -266,11 +266,11 @@ fn encode_sampling(request: &Request, out: &mut Map<String, Value>) {
     }
 }
 
-fn encode_response_format(format: &crate::ir::ResponseFormat) -> Value {
+fn encode_response_format(format: &gnvipi_protocol::ir::ResponseFormat) -> Value {
     match format.format_type {
-        crate::ir::ResponseFormatType::Text => json!({"type": "text"}),
-        crate::ir::ResponseFormatType::JsonObject => json!({"type": "json_object"}),
-        crate::ir::ResponseFormatType::JsonSchema => {
+        gnvipi_protocol::ir::ResponseFormatType::Text => json!({"type": "text"}),
+        gnvipi_protocol::ir::ResponseFormatType::JsonObject => json!({"type": "json_object"}),
+        gnvipi_protocol::ir::ResponseFormatType::JsonSchema => {
             let mut schema = Map::new();
             if let Some(inner) = &format.json_schema {
                 schema.insert("name".into(), Value::String(inner.name.clone()));
@@ -289,7 +289,7 @@ fn encode_response_format(format: &crate::ir::ResponseFormat) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{Block, Message, Role, Tool, ToolChoice};
+    use gnvipi_protocol::ir::{Block, Message, Role, Tool, ToolChoice};
     use serde_json::json;
 
     fn user(content: Vec<Block>) -> Message {
@@ -394,7 +394,7 @@ mod tests {
                 mode: ToolChoiceMode::Any,
                 ..ToolChoice::default()
             }),
-            sampling: crate::ir::Sampling {
+            sampling: gnvipi_protocol::ir::Sampling {
                 temperature: Some(0.2),
                 max_output_tokens: Some(64),
                 stop: vec!["END".into()],
@@ -422,9 +422,9 @@ mod tests {
             messages: vec![user(vec![Block::text("hi")])],
             stream: true,
             stream_include_usage: true,
-            response_format: Some(crate::ir::ResponseFormat {
-                format_type: crate::ir::ResponseFormatType::JsonSchema,
-                json_schema: Some(crate::ir::JsonSchema {
+            response_format: Some(gnvipi_protocol::ir::ResponseFormat {
+                format_type: gnvipi_protocol::ir::ResponseFormatType::JsonSchema,
+                json_schema: Some(gnvipi_protocol::ir::JsonSchema {
                     name: "out".into(),
                     strict: true,
                     schema: Some(json!({"type": "object"})),
@@ -445,12 +445,12 @@ mod tests {
         let request = Request {
             model: "m".into(),
             instructions: vec![
-                crate::ir::Instruction {
-                    role: crate::ir::InstructionRole::System,
+                gnvipi_protocol::ir::Instruction {
+                    role: gnvipi_protocol::ir::InstructionRole::System,
                     content: vec![Block::text("be nice")],
                 },
-                crate::ir::Instruction {
-                    role: crate::ir::InstructionRole::Developer,
+                gnvipi_protocol::ir::Instruction {
+                    role: gnvipi_protocol::ir::InstructionRole::Developer,
                     content: vec![Block::text("answer in json")],
                 },
             ],

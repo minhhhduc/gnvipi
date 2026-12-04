@@ -298,7 +298,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "gnvipi"
+name = "gnvipi-adapters"
+version = "0.1.0"
+dependencies = [
+ "gnvipi-protocol",
+ "serde_json",
+]
+
+[[package]]
+name = "gnvipi-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "gnvipi-security"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
@@ -307,11 +323,24 @@ dependencies = [
  "getrandom",
  "hmac",
  "regex",
- "serde",
  "serde_json",
  "sha2",
  "subtle",
  "url",
+]
+
+[[package]]
+name = "gnvipi-stream"
+version = "0.1.0"
+
+[[package]]
+name = "gnvipi-worker"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
  "worker",
 ]
 
