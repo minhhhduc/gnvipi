@@ -6,6 +6,7 @@
 //! they are ported; this crate does not depend on any non-Rust application
 //! code.
 
+pub mod adapters_openaichat;
 pub mod auth;
 pub mod csrf;
 pub mod gwerr;

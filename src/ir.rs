@@ -388,16 +388,17 @@ pub struct Tool {
 }
 
 /// Requested tool-calling policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolChoiceMode {
+    #[default]
     Auto,
     None,
     Any,
     Tool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ToolChoice {
     pub mode: ToolChoiceMode,
     #[serde(default, skip_serializing_if = "String::is_empty")]

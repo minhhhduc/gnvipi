@@ -10,6 +10,7 @@ Cargo and contains no Go code.
 | `src/sse.rs` | `internal/gateway/sse` | Go suite carried over (10) |
 | `src/gwerr.rs` | `internal/gateway/gwerr` | kind/status mapping and scrubbing (5) |
 | `src/gwerr_encode.rs` | `internal/gateway/gwerr/encode.go` | 3-protocol error bodies, status, SSE error events (4) |
+| `src/adapters_openaichat.rs` | `internal/gateway/outbound/openaichat` (request) | messages, tool calls/results, image rescue, tools, sampling, response_format (6) |
 | `src/redact.rs` | `internal/gateway/redact` | auth forms, encoded key variants, header values, JSON scrub (9) |
 | `src/ir.rs` | `internal/gateway/ir` (request + reasoning) | protocol, blocks, images, tools, sampling, reasoning mapping (8) |
 | `src/auth.rs` | `internal/auth` (password + tokens) | argon2id PHC with pepper, policy, API tokens, scopes, sessions (8) |
