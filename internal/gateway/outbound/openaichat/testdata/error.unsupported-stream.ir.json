@@ -1,6 +1,0 @@
-{
-  "kind": "invalid_request",
-  "message": "OpenAI Chat streaming responses are not supported",
-  "status": 400,
-  "code": "unsupported_feature"
-}
