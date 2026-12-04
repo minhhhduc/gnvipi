@@ -304,3 +304,8 @@ async fn route_with_id(
         _ => None,
     }
 }
+
+/// Guards `/admin` assets with the same access rules as the JSON API.
+pub async fn authorize_assets(state: &AdminState<'_>, request: &Request) -> Result<(), Response> {
+    auth::authorize(state, request).await.map(|_| ())
+}

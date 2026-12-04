@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+mod admin_glue;
 mod d1;
 
 pub use d1::D1Db;
@@ -157,6 +158,14 @@ pub async fn main(request: Request, env: Env, _ctx: Context) -> Result<Response>
 async fn route(request: Request, env: &Env) -> Result<Response> {
     if request.method() == Method::Get && request.path() == "/healthz" {
         return Response::from_json(&json!({"ok": true}));
+    }
+
+    // The Admin Console has its own credential domain (sessions, admin tokens,
+    // CSRF) and never accepts gateway API keys.
+    let path = request.path();
+    if path == "/admin" || path.starts_with("/admin/") {
+        let method = request.method().to_string();
+        return admin_glue::handle_admin(request, env, &method).await;
     }
 
     let config = match GatewayConfig::from_env(env) {

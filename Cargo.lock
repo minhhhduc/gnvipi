@@ -436,6 +436,8 @@ name = "gnvipi-worker"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "gnvipi-admin",
+ "gnvipi-security",
  "gnvipi-store",
  "serde",
  "serde_json",
