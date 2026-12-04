@@ -6,6 +6,6 @@ license.workspace = true
 description = "Model resolution, fallback, retry, concurrency and virtual-model routing."
 
 [dependencies]
-gnvipi-protocol = { path = "../protocol" }
 gnvipi-adapters = { path = "../adapters" }
+gnvipi-protocol = { path = "../protocol" }
 serde_json = "1"
