@@ -114,20 +114,89 @@ impl TargetWriter {
     }
 }
 
-pub struct StreamTranslator<R: BufRead> {
-    parser: SourceParser<R>,
+/// Writer-state-only translator, used by the worker where SSE frames arrive
+/// asynchronously and are buffered into complete frames before parsing.
+pub struct FrameTranslator {
     target: Protocol,
     writer: Option<TargetWriter>,
     committed: bool,
+    finished: bool,
+}
+
+impl FrameTranslator {
+    pub fn new(target: Protocol) -> Self {
+        Self {
+            target,
+            writer: None,
+            committed: false,
+            finished: false,
+        }
+    }
+
+    pub fn push_event(&mut self, event: &StreamEvent) -> Vec<u8> {
+        if self.writer.is_none() {
+            let (mut id, mut model) = match event {
+                StreamEvent::Start { id, model, .. } => (id.clone(), model.clone()),
+                _ => (String::new(), String::new()),
+            };
+            if id.is_empty() {
+                id = "translated".to_owned();
+            }
+            if model.is_empty() {
+                model = "translated".to_owned();
+            }
+            self.writer = Some(TargetWriter::new(self.target, &id, &model));
+        }
+        if matches!(event, StreamEvent::Finish { .. }) {
+            self.finished = true;
+        }
+        let bytes = self
+            .writer
+            .as_mut()
+            .expect("writer initialised")
+            .encode(event);
+        if !bytes.is_empty() {
+            self.committed = true;
+        }
+        bytes
+    }
+
+    /// Parses one complete SSE frame and returns its translated bytes.
+    pub fn push_frame(&mut self, source: Protocol, frame: &[u8]) -> Result<Vec<u8>, StreamError> {
+        let mut parser = SourceParser::new(source, std::io::Cursor::new(frame.to_vec()));
+        let mut out = Vec::new();
+        while let Some(event) = parser.next()? {
+            out.extend(self.push_event(&event));
+        }
+        Ok(out)
+    }
+
+    /// Emits the terminal events when the upstream ended without a Finish.
+    pub fn finish(&mut self) -> Vec<u8> {
+        if self.finished || self.writer.is_none() {
+            return Vec::new();
+        }
+        self.push_event(&StreamEvent::Finish {
+            stop_reason: String::new(),
+            usage: None,
+        })
+    }
+
+    pub fn committed(&self) -> bool {
+        self.committed
+    }
+}
+
+pub struct StreamTranslator<R: BufRead> {
+    parser: SourceParser<R>,
+    inner: FrameTranslator,
 }
 
 impl<R: BufRead> StreamTranslator<R> {
     pub fn new(source: Protocol, target: Protocol, reader: R) -> Self {
         Self {
             parser: SourceParser::new(source, reader),
-            target,
-            writer: None,
-            committed: false,
+            inner: FrameTranslator::new(target),
         }
     }
 
@@ -136,33 +205,15 @@ impl<R: BufRead> StreamTranslator<R> {
             let Some(event) = self.parser.next()? else {
                 return Ok(None);
             };
-            if self.writer.is_none() {
-                let (mut id, mut model) = match &event {
-                    StreamEvent::Start { id, model, .. } => (id.clone(), model.clone()),
-                    _ => (String::new(), String::new()),
-                };
-                if id.is_empty() {
-                    id = "translated".to_owned();
-                }
-                if model.is_empty() {
-                    model = "translated".to_owned();
-                }
-                self.writer = Some(TargetWriter::new(self.target, &id, &model));
-            }
-            let bytes = self
-                .writer
-                .as_mut()
-                .expect("writer initialised")
-                .encode(&event);
+            let bytes = self.inner.push_event(&event);
             if !bytes.is_empty() {
-                self.committed = true;
                 return Ok(Some(bytes));
             }
         }
     }
 
     pub fn committed(&self) -> bool {
-        self.committed
+        self.inner.committed()
     }
 }
 
@@ -218,5 +269,31 @@ mod tests {
         assert!(translator.next_chunk().unwrap().is_some());
         assert!(translator.committed());
         assert!(translator.next_chunk().is_err());
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    #[test]
+    fn translates_buffered_frames_and_finishes() {
+        let mut translator = FrameTranslator::new(Protocol::OpenAIChat);
+        let mut out = Vec::new();
+        for frame in [
+            "event: message_start\ndata: {\"message\":{\"id\":\"m\",\"model\":\"x\"}}\n\n",
+            "event: content_block_delta\ndata: {\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n",
+        ] {
+            out.extend(
+                translator
+                    .push_frame(Protocol::AnthropicMessages, frame.as_bytes())
+                    .unwrap(),
+            );
+        }
+        out.extend(translator.finish());
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("\"content\":\"hi\""), "{text}");
+        assert!(text.contains("data: [DONE]"), "{text}");
+        assert!(translator.committed());
     }
 }
