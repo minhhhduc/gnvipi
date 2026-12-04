@@ -39,7 +39,7 @@ Set them as Worker secrets. `.dev.vars` is gitignored; nothing is committed.
 - [x] SSE reader/writer
 - [x] gwerr (kinds, status mapping, scrubbing)
 - [x] redact (auth forms, configured-key variants, JSON)
-- [ ] IR + gwerr + redact
+- [x] IR request model + reasoning mapping
 - [ ] Chat/Messages/Responses adapters (9 combinations)
 - [ ] provider/key/model store over `migrations/`
 - [ ] admin API + static `web/admin`
