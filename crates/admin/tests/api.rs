@@ -2,7 +2,10 @@
 
 use parking_lot::Mutex;
 
-use gnvipi_admin::{asset, handle, AdminConfig, AdminState, Mailer, Request, Response, SentCode};
+use gnvipi_admin::{
+    asset, handle, AdminConfig, AdminState, FakeProber, Mailer, ProbeResult, Request, Response,
+    SentCode,
+};
 use gnvipi_security::auth::{hash_password, Params};
 use gnvipi_security::keyring::Keyring;
 use gnvipi_store::{create_user, Database, NewUser, SqliteDb};
@@ -42,6 +45,7 @@ struct Fixture {
     pepper: Vec<u8>,
     config: AdminConfig,
     mailer: CaptureMailer,
+    prober: FakeProber,
 }
 
 fn config() -> AdminConfig {
@@ -62,6 +66,7 @@ async fn empty_fixture() -> Fixture {
         pepper: Vec::new(),
         config: config(),
         mailer: CaptureMailer::new(),
+        prober: FakeProber(ProbeResult::success(200, 5)),
     }
 }
 
@@ -90,6 +95,7 @@ async fn fixture() -> Fixture {
         pepper: Vec::new(),
         config: config(),
         mailer: CaptureMailer::new(),
+        prober: FakeProber(ProbeResult::success(200, 5)),
     }
 }
 
@@ -101,6 +107,7 @@ impl Fixture {
             pepper: &self.pepper,
             config: &self.config,
             mailer: &self.mailer,
+            prober: &self.prober,
             now_ms: NOW,
             ip: Some("127.0.0.1"),
         };
@@ -515,4 +522,473 @@ async fn unauthenticated_requests_are_rejected() {
 fn assets_are_embedded() {
     assert!(asset("/admin").is_some());
     assert!(asset("/admin/app.js").is_some());
+}
+
+async fn superuser_auth(fixture: &Fixture) -> (String, String) {
+    let response = login(fixture, "boss", "super-secret-password").await;
+    assert_eq!(response.status, 200);
+    let cookies = session_cookies(&response);
+    let csrf = body(&response)["csrf_token"].as_str().unwrap().to_owned();
+    (cookies, csrf)
+}
+
+fn authed(cookies: &str, csrf: &str, mut request: Request) -> Request {
+    request
+        .headers
+        .insert("cookie".into(), format!("{cookies}; gw_csrf={csrf}"));
+    request
+        .headers
+        .insert("x-csrf-token".into(), csrf.to_owned());
+    request
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn provider_crud_and_probe() {
+    let fixture = fixture().await;
+    let (cookies, csrf) = superuser_auth(&fixture).await;
+
+    let create = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            "/admin/api/providers",
+            json!({
+                "id": "up-one",
+                "name": "Up One",
+                "protocol": "openai-chat",
+                "base_url": "https://up.example/v1",
+                "enabled": true,
+                "max_concurrency": 3,
+                "queue_timeout": 5000000000i64,
+                "headers": {"x-extra": "1"},
+                "forward_headers": ["x-request-id"]
+            }),
+        ),
+    );
+    let response = fixture.call(create).await;
+    assert_eq!(
+        response.status,
+        201,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    let provider = body(&response);
+    assert_eq!(provider["id"], "up-one");
+    assert_eq!(provider["max_concurrency"], 3);
+    assert_eq!(provider["endpoint_path"], json!({}));
+
+    let duplicate = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            "/admin/api/providers",
+            json!({"id": "up-one", "name": "Dup", "protocol": "openai-chat",
+                   "base_url": "https://up.example/v1"}),
+        ),
+    );
+    assert_eq!(fixture.call(duplicate).await.status, 409);
+
+    let mut list = request("GET", "/admin/api/providers");
+    list.headers.insert("cookie".into(), cookies.clone());
+    let response = fixture.call(list).await;
+    assert_eq!(response.status, 200);
+    assert_eq!(body(&response).as_array().unwrap().len(), 1);
+
+    let toggle = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "PUT",
+            "/admin/api/providers/up-one",
+            json!({"enabled": false}),
+        ),
+    );
+    let response = fixture.call(toggle).await;
+    assert_eq!(response.status, 200);
+    assert_eq!(body(&response)["enabled"], false);
+    assert_eq!(body(&response)["name"], "Up One");
+
+    let probe = authed(
+        &cookies,
+        &csrf,
+        json_request("POST", "/admin/api/providers/up-one/test", json!({})),
+    );
+    let response = fixture.call(probe).await;
+    assert_eq!(response.status, 200);
+    assert_eq!(body(&response)["ok"], true);
+    assert_eq!(body(&response)["status_code"], 200);
+
+    let delete = authed(
+        &cookies,
+        &csrf,
+        request("DELETE", "/admin/api/providers/up-one"),
+    );
+    assert_eq!(fixture.call(delete).await.status, 200);
+    let mut list = request("GET", "/admin/api/providers");
+    list.headers.insert("cookie".into(), cookies);
+    assert_eq!(body(&fixture.call(list).await).as_array().unwrap().len(), 0);
+}
+
+async fn seeded_provider(fixture: &Fixture, cookies: &str, csrf: &str) {
+    let create = authed(
+        cookies,
+        csrf,
+        json_request(
+            "POST",
+            "/admin/api/providers",
+            json!({"id": "prov", "name": "Prov", "protocol": "openai-chat",
+                   "base_url": "https://prov.example/v1"}),
+        ),
+    );
+    assert_eq!(fixture.call(create).await.status, 201);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn key_lifecycle_redaction_and_sharing() {
+    let fixture = fixture().await;
+    let (cookies, csrf) = superuser_auth(&fixture).await;
+    seeded_provider(&fixture, &cookies, &csrf).await;
+
+    let create = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            "/admin/api/providers/prov/keys",
+            json!({"name": "primary", "auth_scheme": "bearer", "secret": "sk-1234567890"}),
+        ),
+    );
+    let response = fixture.call(create).await;
+    assert_eq!(
+        response.status,
+        201,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    let key = body(&response);
+    assert_eq!(key["has_secret"], true);
+    assert_eq!(key["secret_last4"], "7890");
+    assert!(key.get("secret").is_none());
+    let key_id = key["id"].as_str().unwrap().to_owned();
+
+    let mut list = request("GET", "/admin/api/providers/prov/keys");
+    list.headers.insert("cookie".into(), cookies.clone());
+    let response = fixture.call(list).await;
+    assert_eq!(response.status, 200);
+    assert_eq!(body(&response)["keys"][0]["name"], "primary");
+
+    // Disabling keeps the stored secret; a blank secret on update keeps it too.
+    let update = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "PUT",
+            &format!("/admin/api/providers/prov/keys/{key_id}"),
+            json!({"enabled": false, "name": "primary-2"}),
+        ),
+    );
+    let response = fixture.call(update).await;
+    assert_eq!(response.status, 200);
+    assert_eq!(body(&response)["enabled"], false);
+    assert_eq!(body(&response)["name"], "primary-2");
+    assert_eq!(body(&response)["has_secret"], true);
+
+    let test = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            &format!("/admin/api/providers/prov/keys/{key_id}/test"),
+            json!({}),
+        ),
+    );
+    assert_eq!(body(&fixture.call(test).await)["ok"], true);
+
+    let share = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "PUT",
+            &format!("/admin/api/providers/prov/keys/{key_id}/owner"),
+            json!({"shared": true}),
+        ),
+    );
+    let response = fixture.call(share).await;
+    assert_eq!(
+        response.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    assert_eq!(body(&response)["owner_id"], Value::Null);
+    assert_eq!(body(&response)["has_secret"], true);
+
+    let key_ref = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            "/admin/api/providers/prov/keys",
+            json!({"name": "legacy", "auth_scheme": "bearer", "key_ref": "x"}),
+        ),
+    );
+    assert_eq!(fixture.call(key_ref).await.status, 400);
+
+    let delete = authed(
+        &cookies,
+        &csrf,
+        request(
+            "DELETE",
+            &format!(
+                "/admin/api/providers/prov/keys/{}",
+                body(&response)["id"].as_str().unwrap()
+            ),
+        ),
+    );
+    assert_eq!(fixture.call(delete).await.status, 200);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn model_crud_catalog_and_masks() {
+    let fixture = fixture().await;
+    let (cookies, csrf) = superuser_auth(&fixture).await;
+    seeded_provider(&fixture, &cookies, &csrf).await;
+
+    let create = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            "/admin/api/providers/prov/models",
+            json!({"alias": "my/model", "upstream_model": "vendor/model", "key_name": "k1",
+                   "auth_scheme": "bearer", "secret": "sk-model-secret"}),
+        ),
+    );
+    let response = fixture.call(create).await;
+    assert_eq!(
+        response.status,
+        201,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    let model = body(&response);
+    assert_eq!(model["alias"], "my/model");
+    assert_eq!(model["upstream_model"], "vendor/model");
+    assert_eq!(model["key_name"], "k1");
+
+    let mut list = request("GET", "/admin/api/providers/prov/models");
+    list.headers.insert("cookie".into(), cookies.clone());
+    let response = fixture.call(list).await;
+    assert_eq!(response.status, 200);
+    assert_eq!(body(&response)["models"][0]["alias"], "my/model");
+
+    let rename = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "PUT",
+            "/admin/api/providers/prov/models",
+            json!({"from_alias": "my/model", "alias": "my/renamed",
+                   "upstream_model": "vendor/model", "hidden": false,
+                   "fallbacks": [], "fallback_statuses": []}),
+        ),
+    );
+    let response = fixture.call(rename).await;
+    assert_eq!(
+        response.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    assert_eq!(body(&response)["alias"], "my/renamed");
+
+    let mut catalog = request("GET", "/admin/api/models");
+    catalog.headers.insert("cookie".into(), cookies.clone());
+    let response = fixture.call(catalog).await;
+    let catalog_body = body(&response);
+    assert_eq!(catalog_body["models"][0]["id"], "my/renamed");
+    assert_eq!(catalog_body["models"][0]["custom"], true);
+
+    let masks = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            "/admin/api/models",
+            json!({"masks_id": ["my/renamed"]}),
+        ),
+    );
+    let response = fixture.call(masks).await;
+    assert_eq!(body(&response)["off"], json!(["my/renamed"]));
+
+    let mut catalog = request("GET", "/admin/api/models");
+    catalog.headers.insert("cookie".into(), cookies.clone());
+    assert_eq!(
+        body(&fixture.call(catalog).await)["off"],
+        json!(["my/renamed"])
+    );
+
+    let delete = authed(
+        &cookies,
+        &csrf,
+        request("DELETE", "/admin/api/models/my/renamed"),
+    );
+    let response = fixture.call(delete).await;
+    assert_eq!(body(&response)["deleted"], "my/renamed");
+    let mut catalog = request("GET", "/admin/api/models");
+    catalog.headers.insert("cookie".into(), cookies.clone());
+    let catalog_body = body(&fixture.call(catalog).await);
+    assert_eq!(catalog_body["models"].as_array().unwrap().len(), 0);
+    assert_eq!(catalog_body["deleted"], json!(["my/renamed"]));
+
+    let restore = authed(
+        &cookies,
+        &csrf,
+        json_request("POST", "/admin/api/models/my/renamed/restore", json!({})),
+    );
+    assert_eq!(body(&fixture.call(restore).await)["restored"], "my/renamed");
+
+    // Detach the model from its key.
+    let key_id = model["key_id"].as_str().unwrap().to_owned();
+    let detach = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "DELETE",
+            "/admin/api/providers/prov/models",
+            json!({"key_id": key_id, "alias": "my/renamed"}),
+        ),
+    );
+    assert_eq!(fixture.call(detach).await.status, 200);
+    let mut list = request("GET", "/admin/api/providers/prov/models");
+    list.headers.insert("cookie".into(), cookies);
+    assert_eq!(
+        body(&fixture.call(list).await)["models"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn config_endpoints_persist_per_account() {
+    let fixture = fixture().await;
+    let (cookies, csrf) = superuser_auth(&fixture).await;
+    seeded_provider(&fixture, &cookies, &csrf).await;
+    let create = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            "/admin/api/providers/prov/models",
+            json!({"alias": "cfg/model", "upstream_model": "up", "auth_scheme": "none"}),
+        ),
+    );
+    assert_eq!(fixture.call(create).await.status, 201);
+
+    let set_auto = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            "/admin/api/config/automode",
+            json!({"model": "cfg/model"}),
+        ),
+    );
+    let response = fixture.call(set_auto).await;
+    assert_eq!(
+        response.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    let mut get_auto = request("GET", "/admin/api/config/automode");
+    get_auto.headers.insert("cookie".into(), cookies.clone());
+    assert_eq!(body(&fixture.call(get_auto).await)["model"], "cfg/model");
+
+    let invalid = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            "/admin/api/config/automode",
+            json!({"model": "nope"}),
+        ),
+    );
+    assert_eq!(fixture.call(invalid).await.status, 400);
+
+    let set_cycle = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            "/admin/api/config/cycle",
+            json!({"models": ["cfg/model"]}),
+        ),
+    );
+    let response = fixture.call(set_cycle).await;
+    assert_eq!(response.status, 200);
+    assert_eq!(body(&response)["models"], json!(["cfg/model"]));
+
+    let mut get_cycle = request("GET", "/admin/api/config/cycle");
+    get_cycle.headers.insert("cookie".into(), cookies.clone());
+    let response = fixture.call(get_cycle).await;
+    assert_eq!(body(&response)["current"], "cfg/model");
+    assert_eq!(body(&response)["available"], json!(["cfg/model"]));
+
+    let set_search = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            "/admin/api/config/search",
+            json!({"url": "https://search.example/?q={query}"}),
+        ),
+    );
+    assert_eq!(fixture.call(set_search).await.status, 200);
+    let mut get_search = request("GET", "/admin/api/config/search");
+    get_search.headers.insert("cookie".into(), cookies);
+    assert_eq!(
+        body(&fixture.call(get_search).await)["url"],
+        "https://search.example/?q={query}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn stats_and_chromes_follow_the_documented_headless_shape() {
+    let fixture = fixture().await;
+    let (cookies, csrf) = superuser_auth(&fixture).await;
+    let mut stats = request("GET", "/admin/api/stats");
+    stats.headers.insert("cookie".into(), cookies.clone());
+    let response = fixture.call(stats).await;
+    assert_eq!(response.status, 200);
+    assert_eq!(body(&response)["total_frames"], 0);
+
+    let mut frame = request("GET", "/admin/api/stats?frames=1");
+    frame.headers.insert("cookie".into(), cookies.clone());
+    let response = fixture.call(frame).await;
+    assert_eq!(response.status, 429);
+    assert!(response
+        .headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("Retry-After")));
+
+    let mut chromes = request("GET", "/admin/api/chromes");
+    chromes.headers.insert("cookie".into(), cookies.clone());
+    let response = fixture.call(chromes).await;
+    assert_eq!(body(&response)["enabled"], false);
+
+    let control = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            "/admin/api/chromes",
+            json!({"mode": "start", "all": true}),
+        ),
+    );
+    assert_eq!(fixture.call(control).await.status, 503);
 }

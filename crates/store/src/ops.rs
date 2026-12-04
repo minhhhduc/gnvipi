@@ -79,7 +79,8 @@ pub async fn snapshot(db: &dyn Database) -> Result<Snapshot, DbError> {
         .query(
             "SELECT id, provider_id, owner_id, name, enabled, auth_scheme,
                     auth_header_name, key_env, key_ref,
-                    secret_enc, secret_nonce, secret_kver, secret_last4
+                    secret_enc, secret_nonce, secret_kver, secret_last4,
+                    created_at, updated_at
              FROM provider_keys ORDER BY provider_id, id",
             &[],
         )
@@ -111,6 +112,8 @@ pub async fn snapshot(db: &dyn Database) -> Result<Snapshot, DbError> {
             key_ref: opt_text(&row, "key_ref"),
             secret,
             models: models.remove(&id).unwrap_or_default(),
+            created_at: opt_text(&row, "created_at"),
+            updated_at: opt_text(&row, "updated_at"),
         });
     }
 

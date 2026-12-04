@@ -110,6 +110,8 @@ pub struct KeyRecord {
     pub key_ref: Option<String>,
     pub secret: Option<SecretCipher>,
     pub models: Vec<ModelRecord>,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
 }
 
 impl KeyRecord {
@@ -132,6 +134,8 @@ impl KeyRecord {
             key_ref: None,
             secret: None,
             models: Vec::new(),
+            created_at: None,
+            updated_at: None,
         }
     }
 

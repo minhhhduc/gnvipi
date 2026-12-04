@@ -7,14 +7,22 @@
 mod assets;
 mod audit;
 mod auth;
+mod chromes;
+mod config;
 mod http;
+mod keys;
 mod mail;
+mod models;
+mod probe;
+mod providers;
+mod stats;
 mod tokens;
 mod users;
 
 pub use assets::{asset, ASSETS};
 pub use http::{Request, Response};
 pub use mail::{Mailer, NoMailer, SentCode};
+pub use probe::{FakeProber, NoProber, ProbeResult, Prober};
 
 use gnvipi_security::keyring::Keyring;
 use gnvipi_store::Database;
@@ -56,6 +64,7 @@ pub struct AdminState<'a> {
     pub pepper: &'a [u8],
     pub config: &'a AdminConfig,
     pub mailer: &'a dyn Mailer,
+    pub prober: &'a dyn Prober,
     pub now_ms: i64,
     pub ip: Option<&'a str>,
 }
@@ -156,6 +165,30 @@ async fn route(state: &AdminState<'_>, request: &Request, access: &Access) -> Op
         ("POST", "/admin/api/users") => Some(users::create(state, access, request).await),
         ("GET", "/admin/api/tokens") => Some(tokens::list(state, access, request).await),
         ("POST", "/admin/api/tokens") => Some(tokens::create(state, access, request).await),
+        ("GET", "/admin/api/providers") => Some(providers::list(state, access).await),
+        ("POST", "/admin/api/providers") => Some(providers::create(state, access, request).await),
+        ("POST", "/admin/api/providers/test") => {
+            Some(providers::test_unsaved(state, access, request).await)
+        }
+        ("GET", "/admin/api/models") => Some(models::catalog(state, access).await),
+        ("POST", "/admin/api/models") => Some(models::masks(state, access, request).await),
+        ("GET", "/admin/api/config/automode") => {
+            Some(config::get_automode(state, access, request).await)
+        }
+        ("POST", "/admin/api/config/automode") => {
+            Some(config::set_automode(state, access, request).await)
+        }
+        ("GET", "/admin/api/config/cycle") => Some(config::get_cycle(state, access, request).await),
+        ("POST", "/admin/api/config/cycle") => {
+            Some(config::set_cycle(state, access, request).await)
+        }
+        ("GET", "/admin/api/config/search") => Some(config::get_search(state).await),
+        ("POST", "/admin/api/config/search") => {
+            Some(config::set_search(state, access, request).await)
+        }
+        ("GET", "/admin/api/stats") => Some(stats::stats(state, request)),
+        ("GET", "/admin/api/chromes") => Some(chromes::status(state, access)),
+        ("POST", "/admin/api/chromes") => Some(chromes::control(state, access)),
         _ => route_with_id(state, request, access, path).await,
     }
 }
@@ -169,7 +202,8 @@ async fn route_with_id(
     let method = request.method.as_str();
     let rest = path.strip_prefix("/admin/api/")?;
     let mut segments = rest.split('/');
-    match segments.next()? {
+    let head = segments.next()?;
+    match head {
         "users" => {
             let id = segments.next()?;
             let tail = segments.next();
@@ -199,6 +233,74 @@ async fn route_with_id(
             }
         }
         "audit" => Some(audit::list(state, access, request).await),
+        "providers" => {
+            let provider_id = segments.next()?;
+            let child = segments.next();
+            let child_id = segments.next();
+            match (method, child, child_id) {
+                ("GET", None, None) => Some(providers::get(state, access, provider_id).await),
+                ("PUT", None, None) => {
+                    Some(providers::update(state, access, provider_id, request).await)
+                }
+                ("DELETE", None, None) => Some(providers::remove(state, access, provider_id).await),
+                ("POST", Some("test"), None) => {
+                    Some(providers::test_saved(state, access, provider_id).await)
+                }
+                ("GET", Some("keys"), None) => Some(keys::list(state, access, provider_id).await),
+                ("POST", Some("keys"), None) => {
+                    Some(keys::create(state, access, provider_id, request).await)
+                }
+                ("GET", Some("models"), None) => {
+                    Some(models::list_provider_models(state, access, provider_id).await)
+                }
+                ("POST", Some("models"), None) => {
+                    Some(models::create_provider_model(state, access, provider_id, request).await)
+                }
+                ("PUT", Some("models"), None) => {
+                    Some(models::update_provider_model(state, access, provider_id, request).await)
+                }
+                ("DELETE", Some("models"), None) => {
+                    Some(models::delete_provider_model(state, access, provider_id, request).await)
+                }
+                _ => {
+                    let key_id = child_id?;
+                    let action = segments.next();
+                    match (method, child, action) {
+                        ("PUT", Some("keys"), None) => {
+                            Some(keys::update(state, access, provider_id, key_id, request).await)
+                        }
+                        ("DELETE", Some("keys"), None) => {
+                            Some(keys::remove(state, access, provider_id, key_id).await)
+                        }
+                        ("PUT", Some("keys"), Some("owner")) => {
+                            Some(keys::set_owner(state, access, provider_id, key_id, request).await)
+                        }
+                        ("POST", Some("keys"), Some("test")) => {
+                            Some(keys::test(state, access, provider_id, key_id).await)
+                        }
+                        _ => None,
+                    }
+                }
+            }
+        }
+        "models" => {
+            // Catch-all model id; `restore` is the last segment.
+            let remainder: Vec<&str> = segments.collect();
+            if remainder.is_empty() {
+                return None;
+            }
+            let restore = remainder.last() == Some(&"restore");
+            let id = if restore {
+                remainder[..remainder.len() - 1].join("/")
+            } else {
+                remainder.join("/")
+            };
+            match method {
+                "DELETE" => Some(models::mark_deleted(state, access, &id, false).await),
+                "POST" if restore => Some(models::mark_deleted(state, access, &id, true).await),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }

@@ -64,6 +64,10 @@ impl Access {
         matches!(self.role(), "root" | "superuser")
     }
 
+    pub fn is_admin(&self) -> bool {
+        self.is_superuser() || self.role() == "admin"
+    }
+
     /// Mutations by a browser session require CSRF; token/local callers do not.
     pub fn needs_csrf(&self) -> bool {
         self.actor.kind == ActorKind::User
