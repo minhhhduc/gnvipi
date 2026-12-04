@@ -1,6 +1,7 @@
 # gnvipi — Universal LLM API Gateway (Rust)
 
-Rust rewrite of the gateway backend. The Go implementation is archived at
+Rust rewrite of the gateway backend for Cloudflare Workers (branch
+`legacy/rust-gateway`). The Go implementation is archived at
 `legacy/go-gateway` and in release `v0.11.0`; this branch replaces it module by
 module (tracking issue: #505).
 
@@ -27,8 +28,9 @@ cargo test
 cargo build --release --target wasm32-unknown-unknown
 ```
 
-`worker-build --release` produces the deployable worker bundle (`build/`).
-Deployment is handled outside this branch; no credentials live here.
+`worker-build --release` produces the deployable worker bundle (`build/`), which
+`wrangler.jsonc` points at. Deployment is handled by the operator; no
+credentials live here.
 
 ## Configuration
 

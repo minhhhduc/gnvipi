@@ -6,6 +6,7 @@
 //! they are ported; this crate does not depend on any non-Rust application
 //! code.
 
+pub mod gwerr;
 pub mod sse;
 
 use serde::Deserialize;

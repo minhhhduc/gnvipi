@@ -8,6 +8,7 @@ Cargo and contains no Go code.
 | Rust | Ported from | Tests |
 |---|---|---|
 | `src/sse.rs` | `internal/gateway/sse` | Go suite carried over (10) |
+| `src/gwerr.rs` | `internal/gateway/gwerr` | kind/status mapping and scrubbing (5) |
 | `src/lib.rs` | new Worker entry (auth, routing, chat pass-through) | 6 |
 
 ## Build and run locally
@@ -34,6 +35,7 @@ Set them as Worker secrets. `.dev.vars` is gitignored; nothing is committed.
 ## Parity checklist
 
 - [x] SSE reader/writer
+- [x] gwerr (kinds, status mapping, scrubbing)
 - [ ] IR + gwerr + redact
 - [ ] Chat/Messages/Responses adapters (9 combinations)
 - [ ] provider/key/model store over `migrations/`
