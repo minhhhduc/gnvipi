@@ -432,6 +432,15 @@ name = "gnvipi-stream"
 version = "0.1.0"
 
 [[package]]
+name = "gnvipi-telemetry"
+version = "0.1.0"
+dependencies = [
+ "gnvipi-store",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "gnvipi-worker"
 version = "0.1.0"
 dependencies = [

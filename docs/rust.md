@@ -51,6 +51,8 @@ Cargo and contains no Go code.
 | `crates/admin` | `config.rs` | automode/cycle/search | 0 |
 | `crates/admin` | `stats.rs`, `chromes.rs` | documented headless shapes | 0 |
 | `crates/worker` | `admin_glue.rs` | `/admin` assets + JSON API over D1 | 0 |
+| `crates/telemetry` | `lib.rs` | token estimate + 200-event stats ring | 5 |
+| `crates/worker` | `gateway_d1.rs` | D1 token auth, catalog, upstream selection | 0 |
 
 ## Build and run locally
 
