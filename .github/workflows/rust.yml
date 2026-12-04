@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   test:
-    name: Test (cf-rust)
+    name: Test (rust)
     runs-on: ubuntu-latest
     defaults:
       run:
