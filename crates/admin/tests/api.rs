@@ -1,7 +1,6 @@
 //! Admin API tests against the SQLite/D1 dialect.
 
 use parking_lot::Mutex;
-use std::collections::BTreeMap;
 
 use gnvipi_admin::{asset, handle, AdminConfig, AdminState, Mailer, Request, Response, SentCode};
 use gnvipi_security::auth::{hash_password, Params};
@@ -408,10 +407,7 @@ async fn token_lifecycle_and_otp_reveal() {
     let revoke = authed(request("DELETE", &format!("/admin/api/tokens/{id}")));
     assert_eq!(fixture.call(revoke).await.status, 200);
     let list = authed(request("GET", "/admin/api/tokens?limit=10"));
-    assert_eq!(
-        body(&fixture.call(list).await)["tokens"][0]["revoked_at"].is_string(),
-        true
-    );
+    assert!(body(&fixture.call(list).await)["tokens"][0]["revoked_at"].is_string());
 }
 
 #[tokio::test(flavor = "current_thread")]

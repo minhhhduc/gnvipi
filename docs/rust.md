@@ -40,6 +40,11 @@ Cargo and contains no Go code.
 | `crates/store` | `snapshot.rs` | routing snapshot | 4 |
 | `crates/worker` | `d1.rs` | Cloudflare D1 adapter | 0 |
 | `crates/worker` | `lib.rs` | new Worker entry (auth, routing, chat pass-through) | 6 |
+| `crates/admin` | `auth.rs` | admin access, sessions, login/lockout | 9 |
+| `crates/admin` | `users.rs` | users API + bootstrap | 3 |
+| `crates/admin` | `tokens.rs` | tokens + OTP reveal | 4 |
+| `crates/admin` | `audit.rs` | audit pagination | 2 |
+| `crates/admin` | `assets.rs` | embedded console assets | 2 |
 
 ## Build and run locally
 
