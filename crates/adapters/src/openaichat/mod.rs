@@ -5,6 +5,6 @@ mod encode;
 mod inbound;
 mod stream;
 
-pub use encode::encode_request;
+pub use encode::{encode_request, encode_response};
 pub use inbound::{decode_request, parse_response, AdapterError};
 pub use stream::{ChatStreamEvent, ChatStreamParser, ToolCallDelta};

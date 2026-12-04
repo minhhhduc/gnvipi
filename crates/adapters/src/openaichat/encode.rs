@@ -468,3 +468,129 @@ mod tests {
         );
     }
 }
+
+/// Encodes an IR response as a Chat Completions body.
+pub fn encode_response(response: &gnvipi_protocol::ir::Response) -> Value {
+    let mut text = String::new();
+    let mut reasoning = String::new();
+    let mut tool_calls: Vec<Value> = Vec::new();
+    for block in &response.content {
+        match block.block_type {
+            BlockType::Text => text.push_str(&block.text),
+            BlockType::Reasoning => {
+                if let Some(block) = &block.reasoning {
+                    reasoning.push_str(&block.content);
+                }
+            }
+            BlockType::ToolUse => {
+                if let Some(call) = &block.tool_use {
+                    let arguments = call
+                        .input
+                        .as_ref()
+                        .map_or_else(|| "{}".to_owned(), |input| input.to_string());
+                    tool_calls.push(json!({
+                        "id": call.id,
+                        "type": "function",
+                        "function": {"name": call.name, "arguments": arguments},
+                    }));
+                }
+            }
+            _ => {}
+        }
+    }
+    let finish_reason = if !tool_calls.is_empty() {
+        "tool_calls"
+    } else {
+        match response.stop_reason.as_str() {
+            "length" | "max_tokens" => "length",
+            "content_filter" => "content_filter",
+            _ => "stop",
+        }
+    };
+    let mut message = Map::new();
+    message.insert("role".into(), Value::String("assistant".into()));
+    message.insert(
+        "content".into(),
+        if text.is_empty() {
+            Value::Null
+        } else {
+            Value::String(text)
+        },
+    );
+    if !tool_calls.is_empty() {
+        message.insert("tool_calls".into(), Value::Array(tool_calls));
+    }
+    if !reasoning.is_empty() {
+        message.insert("reasoning_content".into(), Value::String(reasoning));
+    }
+    json!({
+        "id": response.id,
+        "object": "chat.completion",
+        "model": response.model,
+        "choices": [{"index": 0, "finish_reason": finish_reason, "message": message}],
+        "usage": {
+            "prompt_tokens": response.usage.input_tokens,
+            "completion_tokens": response.usage.output_tokens,
+            "prompt_tokens_details": {"cached_tokens": response.usage.cache_read_tokens},
+            "completion_tokens_details": {"reasoning_tokens": response.usage.reasoning_tokens},
+        }
+    })
+}
+
+#[cfg(test)]
+mod response_tests {
+    use super::*;
+    use gnvipi_protocol::ir::{Block, Response, Role, Usage};
+    use serde_json::json;
+
+    #[test]
+    fn encodes_text_and_usage() {
+        let response = Response {
+            id: "c1".into(),
+            model: "m".into(),
+            role: Role::Assistant,
+            content: vec![Block::text("hello")],
+            stop_reason: "end_turn".into(),
+            usage: Usage {
+                input_tokens: 3,
+                output_tokens: 4,
+                cache_read_tokens: 2,
+                reasoning_tokens: 1,
+                ..Usage::default()
+            },
+        };
+        let value = encode_response(&response);
+        assert_eq!(value["choices"][0]["message"]["content"], "hello");
+        assert_eq!(value["choices"][0]["finish_reason"], "stop");
+        assert_eq!(value["usage"]["prompt_tokens"], 3);
+        assert_eq!(value["usage"]["completion_tokens"], 4);
+        assert_eq!(value["usage"]["prompt_tokens_details"]["cached_tokens"], 2);
+        assert_eq!(
+            value["usage"]["completion_tokens_details"]["reasoning_tokens"],
+            1
+        );
+    }
+
+    #[test]
+    fn encodes_tool_calls_and_reasoning() {
+        let response = Response {
+            id: "c1".into(),
+            model: "m".into(),
+            role: Role::Assistant,
+            content: vec![
+                Block::reasoning("plan", ""),
+                Block::tool_use("call_1", "lookup", Some(json!({"q": 1}))),
+            ],
+            stop_reason: "end_turn".into(),
+            usage: Usage::default(),
+        };
+        let value = encode_response(&response);
+        assert_eq!(value["choices"][0]["finish_reason"], "tool_calls");
+        assert_eq!(value["choices"][0]["message"]["content"], Value::Null);
+        assert_eq!(
+            value["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"],
+            "{\"q\":1}"
+        );
+        assert_eq!(value["choices"][0]["message"]["reasoning_content"], "plan");
+    }
+}

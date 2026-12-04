@@ -8,6 +8,6 @@ mod stream;
 
 pub use crate::error::AdapterError;
 pub use decode::decode_request;
-pub use encode::encode_request;
+pub use encode::{encode_request, encode_response};
 pub use response::parse_response;
 pub use stream::{ResponsesStreamEvent, ResponsesStreamParser};

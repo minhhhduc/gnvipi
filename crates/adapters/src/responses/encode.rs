@@ -410,3 +410,153 @@ mod tests {
         assert_eq!(req.sampling, Sampling::default());
     }
 }
+
+/// Encodes an IR response as an OpenAI Responses body.
+pub fn encode_response(response: &gnvipi_protocol::ir::Response) -> Value {
+    fn flush(output: &mut Vec<Value>, parts: &mut Vec<Value>) {
+        if parts.is_empty() {
+            return;
+        }
+        output.push(json!({
+            "type": "message",
+            "role": "assistant",
+            "content": Value::Array(std::mem::take(parts)),
+        }));
+    }
+
+    let mut output: Vec<Value> = Vec::new();
+    let mut message_content: Vec<Value> = Vec::new();
+    for block in &response.content {
+        match block.block_type {
+            BlockType::Text => message_content.push(json!({
+                "type": "output_text",
+                "text": block.text,
+                "annotations": [],
+            })),
+            BlockType::Reasoning => {
+                flush(&mut output, &mut message_content);
+                if let Some(reasoning) = &block.reasoning {
+                    let mut item = Map::new();
+                    item.insert("type".into(), Value::String("reasoning".into()));
+                    item.insert(
+                        "summary".into(),
+                        json!([{"type": "summary_text", "text": reasoning.content}]),
+                    );
+                    if !reasoning.signature.is_empty() {
+                        item.insert(
+                            "encrypted_content".into(),
+                            Value::String(reasoning.signature.clone()),
+                        );
+                    }
+                    output.push(Value::Object(item));
+                }
+            }
+            BlockType::ToolUse => {
+                flush(&mut output, &mut message_content);
+                if let Some(tool_use) = &block.tool_use {
+                    let arguments = tool_use
+                        .input
+                        .as_ref()
+                        .map_or_else(|| "{}".to_owned(), |input| input.to_string());
+                    output.push(json!({
+                        "type": "function_call",
+                        "call_id": tool_use.id,
+                        "name": tool_use.name,
+                        "arguments": arguments,
+                    }));
+                }
+            }
+            _ => {}
+        }
+    }
+    flush(&mut output, &mut message_content);
+
+    let incomplete = matches!(response.stop_reason.as_str(), "length" | "max_tokens");
+    let mut body = Map::new();
+    body.insert("id".into(), Value::String(response.id.clone()));
+    body.insert("object".into(), Value::String("response".into()));
+    body.insert("model".into(), Value::String(response.model.clone()));
+    body.insert(
+        "status".into(),
+        Value::String(
+            if incomplete {
+                "incomplete"
+            } else {
+                "completed"
+            }
+            .into(),
+        ),
+    );
+    body.insert("output".into(), Value::Array(output));
+    body.insert(
+        "usage".into(),
+        json!({
+            "input_tokens": response.usage.input_tokens,
+            "output_tokens": response.usage.output_tokens,
+            "input_tokens_details": {"cached_tokens": response.usage.cache_read_tokens},
+            "output_tokens_details": {"reasoning_tokens": response.usage.reasoning_tokens},
+        }),
+    );
+    if incomplete {
+        body.insert(
+            "incomplete_details".into(),
+            json!({"reason": "max_output_tokens"}),
+        );
+    }
+    Value::Object(body)
+}
+
+#[cfg(test)]
+mod response_tests {
+    use super::*;
+    use gnvipi_protocol::ir::{Block, Response, Role, Usage};
+    use serde_json::json;
+
+    #[test]
+    fn encodes_message_output_and_usage() {
+        let response = Response {
+            id: "resp_1".into(),
+            model: "m".into(),
+            role: Role::Assistant,
+            content: vec![Block::text("hello")],
+            stop_reason: "end_turn".into(),
+            usage: Usage {
+                input_tokens: 3,
+                output_tokens: 4,
+                cache_read_tokens: 2,
+                reasoning_tokens: 1,
+                ..Usage::default()
+            },
+        };
+        let value = encode_response(&response);
+        assert_eq!(value["status"], "completed");
+        assert_eq!(value["output"][0]["type"], "message");
+        assert_eq!(value["output"][0]["content"][0]["text"], "hello");
+        assert_eq!(value["usage"]["input_tokens_details"]["cached_tokens"], 2);
+        assert_eq!(
+            value["usage"]["output_tokens_details"]["reasoning_tokens"],
+            1
+        );
+    }
+
+    #[test]
+    fn encodes_incomplete_and_tool_outputs() {
+        let response = Response {
+            id: "resp_1".into(),
+            model: "m".into(),
+            role: Role::Assistant,
+            content: vec![
+                Block::reasoning("plan", "sig"),
+                Block::tool_use("call_1", "lookup", Some(json!({"q": 1}))),
+            ],
+            stop_reason: "max_tokens".into(),
+            usage: Usage::default(),
+        };
+        let value = encode_response(&response);
+        assert_eq!(value["status"], "incomplete");
+        assert_eq!(value["incomplete_details"]["reason"], "max_output_tokens");
+        assert_eq!(value["output"][1]["type"], "function_call");
+        assert_eq!(value["output"][1]["arguments"], "{\"q\":1}");
+        assert_eq!(value["output"][0]["encrypted_content"], "sig");
+    }
+}

@@ -448,3 +448,114 @@ mod tests {
         assert_eq!(value["stop_sequences"], json!(["END"]));
     }
 }
+
+/// Encodes an IR response as an Anthropic Messages body.
+pub fn encode_response(response: &gnvipi_protocol::ir::Response) -> Value {
+    let mut content: Vec<Value> = Vec::new();
+    let mut has_tool_use = false;
+    for block in &response.content {
+        match block.block_type {
+            BlockType::Text => content.push(json!({"type": "text", "text": block.text})),
+            BlockType::Reasoning => {
+                if let Some(reasoning) = &block.reasoning {
+                    content.push(json!({
+                        "type": "thinking",
+                        "thinking": reasoning.content,
+                        "signature": reasoning.signature,
+                    }));
+                }
+            }
+            BlockType::ToolUse => {
+                if let Some(tool_use) = &block.tool_use {
+                    has_tool_use = true;
+                    content.push(json!({
+                        "type": "tool_use",
+                        "id": tool_use.id,
+                        "name": tool_use.name,
+                        "input": tool_use.input.clone().unwrap_or_else(|| json!({})),
+                    }));
+                }
+            }
+            _ => {}
+        }
+    }
+    let stop_reason = if has_tool_use {
+        "tool_use"
+    } else {
+        match response.stop_reason.as_str() {
+            "length" | "max_tokens" => "max_tokens",
+            "tool_calls" | "tool_use" => "tool_use",
+            "content_filter" => "refusal",
+            "stop" | "stop_sequence" => "end_turn",
+            "" | "end_turn" | "completed" => "end_turn",
+            other => other,
+        }
+    };
+    json!({
+        "id": response.id,
+        "type": "message",
+        "role": "assistant",
+        "model": response.model,
+        "content": content,
+        "stop_reason": stop_reason,
+        "usage": {
+            "input_tokens": response.usage.input_tokens,
+            "output_tokens": response.usage.output_tokens,
+            "cache_read_input_tokens": response.usage.cache_read_tokens,
+            "cache_creation_input_tokens": response.usage.cache_write_tokens,
+        }
+    })
+}
+
+#[cfg(test)]
+mod response_tests {
+    use super::*;
+    use gnvipi_protocol::ir::{Block, Response, Role, Usage};
+    use serde_json::json;
+
+    #[test]
+    fn encodes_text_stop_reason_and_cache_usage() {
+        let response = Response {
+            id: "msg_1".into(),
+            model: "m".into(),
+            role: Role::Assistant,
+            content: vec![Block::text("hello")],
+            stop_reason: "length".into(),
+            usage: Usage {
+                input_tokens: 3,
+                output_tokens: 4,
+                cache_read_tokens: 2,
+                cache_write_tokens: 1,
+                ..Usage::default()
+            },
+        };
+        let value = encode_response(&response);
+        assert_eq!(
+            value["content"][0],
+            json!({"type": "text", "text": "hello"})
+        );
+        assert_eq!(value["stop_reason"], "max_tokens");
+        assert_eq!(value["usage"]["input_tokens"], 3);
+        assert_eq!(value["usage"]["cache_read_input_tokens"], 2);
+        assert_eq!(value["usage"]["cache_creation_input_tokens"], 1);
+    }
+
+    #[test]
+    fn encodes_tool_use_and_thinking() {
+        let response = Response {
+            id: "msg_1".into(),
+            model: "m".into(),
+            role: Role::Assistant,
+            content: vec![
+                Block::reasoning("plan", "sig"),
+                Block::tool_use("call_1", "lookup", Some(json!({"q": 1}))),
+            ],
+            stop_reason: "end_turn".into(),
+            usage: Usage::default(),
+        };
+        let value = encode_response(&response);
+        assert_eq!(value["stop_reason"], "tool_use");
+        assert_eq!(value["content"][0]["signature"], "sig");
+        assert_eq!(value["content"][1]["input"], json!({"q": 1}));
+    }
+}

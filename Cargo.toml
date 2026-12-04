@@ -4,6 +4,7 @@ members = [
 	"crates/protocol",
 	"crates/security",
 	"crates/adapters",
+	"crates/dispatch",
 	"crates/worker",
 ]
 resolver = "2"

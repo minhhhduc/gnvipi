@@ -28,6 +28,12 @@ Cargo and contains no Go code.
 | `crates/adapters` | `responses/response.rs` | Responses body parsing | 3 |
 | `crates/adapters` | `responses/stream.rs` | Responses SSE stream parsing | 5 |
 | `crates/adapters` | `tests/matrix.rs` | 9-protocol decode/encode matrix | 3 |
+| `crates/dispatch` | `registry.rs` | `internal/gateway/routing` | 8 |
+| `crates/dispatch` | `fallback.rs` | `internal/gateway/reliability` (failover) | 5 |
+| `crates/dispatch` | `retry.rs` | `internal/gateway/reliability` (retry) | 4 |
+| `crates/dispatch` | `limiter.rs` | per-provider concurrency | 4 |
+| `crates/dispatch` | `virtual_models.rs` | automode/cycle/prior-response | 6 |
+| `crates/dispatch` | `relay.rs` | passthrough + cross-protocol translation | 5 |
 | `crates/worker` | `lib.rs` | new Worker entry (auth, routing, chat pass-through) | 6 |
 
 ## Build and run locally
@@ -65,6 +71,7 @@ Set them as Worker secrets. `.dev.vars` is gitignored; nothing is committed.
 - [x] OpenAI Chat adapter (request encode, decode, response, SSE)
 - [x] Anthropic Messages adapter
 - [x] OpenAI Responses adapter + 9-combination matrix
+- [x] dispatch: resolution, fallback, retry, limiter, virtual models, relay
 - [ ] provider/key/model store over `migrations/`
 - [ ] admin API + static `web/admin`
 - [ ] cutover: delete `legacy/go-gateway` dependency, switch CI/release

@@ -307,6 +307,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gnvipi-dispatch"
+version = "0.1.0"
+dependencies = [
+ "gnvipi-adapters",
+ "gnvipi-protocol",
+ "serde_json",
+]
+
+[[package]]
 name = "gnvipi-protocol"
 version = "0.1.0"
 dependencies = [
