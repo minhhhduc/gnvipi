@@ -1,0 +1,15 @@
+[package]
+name = "gnvipi-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Postgres-backed provider/key/model store, migration runner and routing snapshot."
+build = "build.rs"
+
+[dependencies]
+gnvipi-security = { path = "../security" }
+gnvipi-dispatch = { path = "../dispatch" }
+postgres = { version = "0.19", features = ["with-serde_json-1"] }
+serde_json = "1"
+
+[dev-dependencies]

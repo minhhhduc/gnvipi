@@ -34,6 +34,9 @@ Cargo and contains no Go code.
 | `crates/dispatch` | `limiter.rs` | per-provider concurrency | 4 |
 | `crates/dispatch` | `virtual_models.rs` | automode/cycle/prior-response | 6 |
 | `crates/dispatch` | `relay.rs` | passthrough + cross-protocol translation | 5 |
+| `crates/store` | `migrations.rs` | golang-migrate runner + advisory lock | 1 |
+| `crates/store` | `pg.rs` | `internal/providerstore` + admin schema | 6 |
+| `crates/store` | `snapshot.rs` | routing snapshot | 5 |
 | `crates/worker` | `lib.rs` | new Worker entry (auth, routing, chat pass-through) | 6 |
 
 ## Build and run locally
@@ -72,6 +75,6 @@ Set them as Worker secrets. `.dev.vars` is gitignored; nothing is committed.
 - [x] Anthropic Messages adapter
 - [x] OpenAI Responses adapter + 9-combination matrix
 - [x] dispatch: resolution, fallback, retry, limiter, virtual models, relay
-- [ ] provider/key/model store over `migrations/`
+- [x] provider/key/model store over `migrations/` (Postgres, CI-tested)
 - [ ] admin API + static `web/admin`
 - [ ] cutover: delete `legacy/go-gateway` dependency, switch CI/release
