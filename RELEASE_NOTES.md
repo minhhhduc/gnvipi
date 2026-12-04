@@ -59,14 +59,6 @@ This release marks the evolution of `gnvipi` from a specialized NVIDIA Playgroun
   folded to fit OpenAI's 64-character `user` limit.
 
 
-## Backend port
-
-- **Rust port (#498):** `rust/` starts the Go → Rust conversion. First ported
-  module: `rust/src/sse.rs`, a faithful port of `internal/gateway/sse`
-  (LF/CRLF/CR endings, comments, field rules, multi-line data, truncated-stream
-  flush, no line limit) with the Go tests carried over, plus the Worker entry
-  for the Rust-only backend. Go stays the deployed server until parity is reached.
-
 ## Highlights & Key Capabilities
 
 - **Universal Translation Matrix:** Full bidirectional translation across all 3 primary LLM wire protocols: **OpenAI Chat Completions**, **Anthropic Messages**, and **OpenAI Responses** (9 protocol combinations in both non-streaming JSON and Server-Sent Events streaming).
