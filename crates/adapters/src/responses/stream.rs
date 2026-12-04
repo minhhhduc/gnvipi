@@ -288,3 +288,83 @@ mod tests {
         assert!(events[0].done);
     }
 }
+
+/// Maps a parsed Responses event onto the protocol-neutral stream event.
+pub fn stream_event(event: &ResponsesStreamEvent) -> Option<gnvipi_protocol::stream::StreamEvent> {
+    use gnvipi_protocol::stream::StreamEvent;
+
+    let index = event.index.unwrap_or(0);
+    match event.event.as_str() {
+        "response.created" | "response.in_progress" => Some(StreamEvent::Start {
+            id: event.response_id.clone().unwrap_or_default(),
+            model: event.model.clone().unwrap_or_default(),
+            usage: event.usage.clone(),
+        }),
+        "response.output_item.added" | "response.output_item.done" => {
+            event.block.clone().map(|block| StreamEvent::BlockStart {
+                index,
+                block: Box::new(block),
+            })
+        }
+        "response.output_text.delta" => event
+            .text_delta
+            .clone()
+            .map(|text| StreamEvent::TextDelta { index, text }),
+        "response.function_call_arguments.delta" => event
+            .json_delta
+            .clone()
+            .map(|partial| StreamEvent::JsonDelta { index, partial }),
+        "response.reasoning_summary_text.delta" => event
+            .thinking_delta
+            .clone()
+            .map(|text| StreamEvent::ThinkingDelta { index, text }),
+        "response.completed" | "response.incomplete" => Some(StreamEvent::Finish {
+            stop_reason: event.stop_reason.clone().unwrap_or_default(),
+            usage: event.usage.clone(),
+        }),
+        "response.failed" => Some(StreamEvent::Error {
+            message: event
+                .error
+                .clone()
+                .unwrap_or_else(|| "response failed".to_owned()),
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod stream_event_tests {
+    use super::*;
+    use gnvipi_protocol::stream::StreamEvent;
+    use std::io::Cursor;
+
+    fn parse(raw: &str) -> Vec<ResponsesStreamEvent> {
+        let mut parser = ResponsesStreamParser::new(Cursor::new(raw.as_bytes().to_vec()));
+        let mut events = Vec::new();
+        while let Some(event) = parser.next_event().expect("parse") {
+            events.push(event);
+        }
+        events
+    }
+
+    #[test]
+    fn maps_text_delta() {
+        let events = parse("event: response.output_text.delta\ndata: {\"delta\":\"hi\"}\n\n");
+        assert_eq!(
+            stream_event(&events[0]),
+            Some(StreamEvent::TextDelta {
+                index: 0,
+                text: "hi".into()
+            })
+        );
+    }
+
+    #[test]
+    fn maps_completed_to_finish() {
+        let events = parse("event: response.completed\ndata: {\"response\":{\"id\":\"r1\",\"status\":\"completed\",\"usage\":{\"input_tokens\":1,\"output_tokens\":2}}}\n\n");
+        assert!(matches!(
+            stream_event(&events[0]),
+            Some(StreamEvent::Finish { stop_reason, .. }) if stop_reason == "completed"
+        ));
+    }
+}

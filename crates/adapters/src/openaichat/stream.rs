@@ -232,3 +232,90 @@ mod tests {
         assert!(!events[0].done);
     }
 }
+
+/// Maps a parsed Chat chunk onto the protocol-neutral stream event.
+pub fn stream_event(event: &ChatStreamEvent) -> Option<gnvipi_protocol::stream::StreamEvent> {
+    use gnvipi_protocol::ir::Block;
+    use gnvipi_protocol::stream::StreamEvent;
+
+    if let Some(content) = &event.content {
+        return Some(StreamEvent::TextDelta {
+            index: 0,
+            text: content.clone(),
+        });
+    }
+    if let Some(reasoning) = &event.reasoning {
+        return Some(StreamEvent::ThinkingDelta {
+            index: 0,
+            text: reasoning.clone(),
+        });
+    }
+    if let Some(call) = event.tool_calls.first() {
+        if let (Some(id), Some(name)) = (&call.id, &call.name) {
+            return Some(StreamEvent::BlockStart {
+                index: call.index,
+                block: Box::new(Block::tool_use(id.clone(), name.clone(), None)),
+            });
+        }
+        if let Some(arguments) = &call.arguments {
+            return Some(StreamEvent::JsonDelta {
+                index: call.index,
+                partial: arguments.clone(),
+            });
+        }
+    }
+    if let Some(reason) = &event.finish_reason {
+        return Some(StreamEvent::Finish {
+            stop_reason: reason.clone(),
+            usage: event.usage.clone(),
+        });
+    }
+    if event.done {
+        return Some(StreamEvent::Finish {
+            stop_reason: String::new(),
+            usage: event.usage.clone(),
+        });
+    }
+    if !event.id.is_empty() || !event.model.is_empty() {
+        return Some(StreamEvent::Start {
+            id: event.id.clone(),
+            model: event.model.clone(),
+            usage: event.usage.clone(),
+        });
+    }
+    None
+}
+
+#[cfg(test)]
+mod stream_event_tests {
+    use super::*;
+    use gnvipi_protocol::stream::StreamEvent;
+    use std::io::Cursor;
+
+    #[test]
+    fn maps_content_delta() {
+        let mut parser = ChatStreamParser::new(Cursor::new(
+            b"data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n".to_vec(),
+        ));
+        let event = parser.next_event().unwrap().unwrap();
+        assert_eq!(
+            stream_event(&event),
+            Some(StreamEvent::TextDelta {
+                index: 0,
+                text: "hi".into()
+            })
+        );
+    }
+
+    #[test]
+    fn maps_finish_reason() {
+        let mut parser = ChatStreamParser::new(Cursor::new(
+            b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n".to_vec(),
+        ));
+        let event = parser.next_event().unwrap().unwrap();
+        assert!(matches!(
+            stream_event(&event),
+            Some(StreamEvent::Finish { stop_reason, .. }) if stop_reason == "tool_calls"
+        ));
+    }
+}

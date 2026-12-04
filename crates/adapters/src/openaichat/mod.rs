@@ -7,4 +7,4 @@ mod stream;
 
 pub use encode::{encode_request, encode_response};
 pub use inbound::{decode_request, parse_response, AdapterError};
-pub use stream::{ChatStreamEvent, ChatStreamParser, ToolCallDelta};
+pub use stream::{stream_event, ChatStreamEvent, ChatStreamParser, ToolCallDelta};

@@ -10,4 +10,4 @@ pub use crate::error::AdapterError;
 pub use decode::decode_request;
 pub use encode::{encode_request, encode_response};
 pub use response::parse_response;
-pub use stream::{ResponsesStreamEvent, ResponsesStreamParser};
+pub use stream::{stream_event, ResponsesStreamEvent, ResponsesStreamParser};

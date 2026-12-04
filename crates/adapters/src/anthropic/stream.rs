@@ -260,3 +260,93 @@ mod tests {
         assert!(matches!(parser.next_event(), Err(AdapterError::Invalid(_))));
     }
 }
+
+/// Maps a parsed Messages event onto the protocol-neutral stream event.
+pub fn stream_event(event: &AnthropicStreamEvent) -> Option<gnvipi_protocol::stream::StreamEvent> {
+    use gnvipi_protocol::stream::StreamEvent;
+
+    let index = event.index.unwrap_or(0);
+    match event.event.as_str() {
+        "message_start" => Some(StreamEvent::Start {
+            id: event.message_id.clone().unwrap_or_default(),
+            model: event.model.clone().unwrap_or_default(),
+            usage: event.usage.clone(),
+        }),
+        "content_block_start" => event.block.clone().map(|block| StreamEvent::BlockStart {
+            index,
+            block: Box::new(block),
+        }),
+        "content_block_delta" => {
+            if let Some(text) = &event.text_delta {
+                Some(StreamEvent::TextDelta {
+                    index,
+                    text: text.clone(),
+                })
+            } else if let Some(partial) = &event.json_delta {
+                Some(StreamEvent::JsonDelta {
+                    index,
+                    partial: partial.clone(),
+                })
+            } else if let Some(text) = &event.thinking_delta {
+                Some(StreamEvent::ThinkingDelta {
+                    index,
+                    text: text.clone(),
+                })
+            } else {
+                event
+                    .signature_delta
+                    .clone()
+                    .map(|signature| StreamEvent::SignatureDelta { index, signature })
+            }
+        }
+        "message_delta" => Some(StreamEvent::Finish {
+            stop_reason: event.stop_reason.clone().unwrap_or_default(),
+            usage: event.usage.clone(),
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod stream_event_tests {
+    use super::*;
+    use gnvipi_protocol::stream::StreamEvent;
+    use std::io::Cursor;
+
+    fn parse(raw: &str) -> Vec<AnthropicStreamEvent> {
+        let mut parser = AnthropicStreamParser::new(Cursor::new(raw.as_bytes().to_vec()));
+        let mut events = Vec::new();
+        while let Some(event) = parser.next_event().expect("parse") {
+            events.push(event);
+        }
+        events
+    }
+
+    #[test]
+    fn maps_text_delta() {
+        let events = parse("event: content_block_delta\ndata: {\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n");
+        assert_eq!(
+            stream_event(&events[0]),
+            Some(StreamEvent::TextDelta {
+                index: 0,
+                text: "hi".into()
+            })
+        );
+    }
+
+    #[test]
+    fn maps_message_start_and_stop() {
+        let events = parse(concat!(
+            "event: message_start\ndata: {\"message\":{\"id\":\"m1\",\"model\":\"claude\",\"usage\":{\"input_tokens\":2,\"output_tokens\":0}}}\n\n",
+            "event: message_delta\ndata: {\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n"
+        ));
+        assert!(matches!(
+            stream_event(&events[0]),
+            Some(StreamEvent::Start { id, model, .. }) if id == "m1" && model == "claude"
+        ));
+        assert!(matches!(
+            stream_event(&events[1]),
+            Some(StreamEvent::Finish { stop_reason, .. }) if stop_reason == "end_turn"
+        ));
+    }
+}
