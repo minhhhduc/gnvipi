@@ -16,7 +16,9 @@ Cargo and contains no Go code.
 | `crates/security` | `keyring.rs` | `internal/providerstore` crypto | 6 |
 | `crates/security` | `csrf.rs` | `internal/auth/csrf.go` | 5 |
 | `crates/security` | `ssrf.rs` | `internal/gateway/provider` URL policy | 5 |
-| `crates/adapters` | `openaichat.rs` | `internal/gateway/outbound/openaichat` (request) | 6 |
+| `crates/adapters` | `openaichat/encode.rs` | `internal/gateway/outbound/openaichat` (request) | 6 |
+| `crates/adapters` | `openaichat/inbound.rs` | `internal/gateway/inbound/openaichat` | 9 |
+| `crates/adapters` | `openaichat/stream.rs` | Chat SSE stream parsing | 5 |
 | `crates/worker` | `lib.rs` | new Worker entry (auth, routing, chat pass-through) | 6 |
 
 ## Build and run locally
@@ -51,7 +53,9 @@ Set them as Worker secrets. `.dev.vars` is gitignored; nothing is committed.
 - [x] csrf: double-submit tokens and origin checks
 - [x] ssrf: provider URL policy
 - [x] gwerr wire encoding (3 protocols + SSE)
-- [ ] Chat/Messages/Responses adapters (9 combinations)
+- [x] OpenAI Chat adapter (request encode, decode, response, SSE)
+- [ ] Anthropic Messages adapter
+- [ ] OpenAI Responses adapter + 9-combination matrix
 - [ ] provider/key/model store over `migrations/`
 - [ ] admin API + static `web/admin`
 - [ ] cutover: delete `legacy/go-gateway` dependency, switch CI/release

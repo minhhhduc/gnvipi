@@ -302,6 +302,7 @@ name = "gnvipi-adapters"
 version = "0.1.0"
 dependencies = [
  "gnvipi-protocol",
+ "gnvipi-stream",
  "serde_json",
 ]
 

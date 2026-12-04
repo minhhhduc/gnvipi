@@ -761,3 +761,54 @@ mod tests {
         assert_eq!(disabled.budget_tokens(), None);
     }
 }
+
+// --- responses --------------------------------------------------------------
+
+/// Token accounting shared by responses and stream terminals.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    #[serde(default)]
+    pub input_tokens: i64,
+    #[serde(default)]
+    pub output_tokens: i64,
+    #[serde(default)]
+    pub cache_read_tokens: i64,
+    #[serde(default)]
+    pub cache_write_tokens: i64,
+    #[serde(default)]
+    pub reasoning_tokens: i64,
+}
+
+/// Protocol-neutral completion response.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Response {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    pub role: Role,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub content: Vec<Block>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stop_reason: String,
+    #[serde(default, skip_serializing_if = "Usage::is_default")]
+    pub usage: Usage,
+}
+
+impl Usage {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Convenience: the first text block's content, if any.
+impl Response {
+    pub fn text(&self) -> String {
+        self.content
+            .iter()
+            .filter(|block| block.block_type == BlockType::Text)
+            .map(|block| block.text.as_str())
+            .collect::<Vec<_>>()
+            .join("")
+    }
+}
