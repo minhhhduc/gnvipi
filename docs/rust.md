@@ -11,6 +11,10 @@ Cargo and contains no Go code.
 | `src/gwerr.rs` | `internal/gateway/gwerr` | kind/status mapping and scrubbing (5) |
 | `src/redact.rs` | `internal/gateway/redact` | auth forms, encoded key variants, header values, JSON scrub (9) |
 | `src/ir.rs` | `internal/gateway/ir` (request + reasoning) | protocol, blocks, images, tools, sampling, reasoning mapping (8) |
+| `src/auth.rs` | `internal/auth` (password + tokens) | argon2id PHC with pepper, policy, API tokens, scopes, sessions (8) |
+| `src/keyring.rs` | `internal/providerstore` crypto | AES-256-GCM seal, AAD binding, key rotation (6) |
+| `src/csrf.rs` | `internal/auth/csrf.go` | double-submit tokens, origin/fetch-metadata checks (5) |
+| `src/ssrf.rs` | `internal/gateway/provider` URL policy | scheme/host/port rules, metadata and private-IP bans (5) |
 | `src/lib.rs` | new Worker entry (auth, routing, chat pass-through) | 6 |
 
 ## Build and run locally
@@ -40,6 +44,10 @@ Set them as Worker secrets. `.dev.vars` is gitignored; nothing is committed.
 - [x] gwerr (kinds, status mapping, scrubbing)
 - [x] redact (auth forms, configured-key variants, JSON)
 - [x] IR request model + reasoning mapping
+- [x] auth: argon2id password hashing, tokens, scopes, sessions
+- [x] keyring: provider-key AES-256-GCM encryption and rotation
+- [x] csrf: double-submit tokens and origin checks
+- [x] ssrf: provider URL policy
 - [ ] Chat/Messages/Responses adapters (9 combinations)
 - [ ] provider/key/model store over `migrations/`
 - [ ] admin API + static `web/admin`
