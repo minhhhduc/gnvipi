@@ -10,6 +10,7 @@ Cargo and contains no Go code.
 | `src/sse.rs` | `internal/gateway/sse` | Go suite carried over (10) |
 | `src/gwerr.rs` | `internal/gateway/gwerr` | kind/status mapping and scrubbing (5) |
 | `src/redact.rs` | `internal/gateway/redact` | auth forms, encoded key variants, header values, JSON scrub (9) |
+| `src/ir.rs` | `internal/gateway/ir` (request + reasoning) | protocol, blocks, images, tools, sampling, reasoning mapping (8) |
 | `src/lib.rs` | new Worker entry (auth, routing, chat pass-through) | 6 |
 
 ## Build and run locally
