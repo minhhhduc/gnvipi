@@ -19,6 +19,10 @@ Cargo and contains no Go code.
 | `crates/adapters` | `openaichat/encode.rs` | `internal/gateway/outbound/openaichat` (request) | 6 |
 | `crates/adapters` | `openaichat/inbound.rs` | `internal/gateway/inbound/openaichat` | 9 |
 | `crates/adapters` | `openaichat/stream.rs` | Chat SSE stream parsing | 5 |
+| `crates/adapters` | `anthropic/decode.rs` | `internal/gateway/inbound/anthropic` | 6 |
+| `crates/adapters` | `anthropic/encode.rs` | `internal/gateway/outbound/anthropic` | 6 |
+| `crates/adapters` | `anthropic/response.rs` | Anthropic response parsing | 2 |
+| `crates/adapters` | `anthropic/stream.rs` | Anthropic SSE stream parsing | 5 |
 | `crates/worker` | `lib.rs` | new Worker entry (auth, routing, chat pass-through) | 6 |
 
 ## Build and run locally
@@ -54,7 +58,7 @@ Set them as Worker secrets. `.dev.vars` is gitignored; nothing is committed.
 - [x] ssrf: provider URL policy
 - [x] gwerr wire encoding (3 protocols + SSE)
 - [x] OpenAI Chat adapter (request encode, decode, response, SSE)
-- [ ] Anthropic Messages adapter
+- [x] Anthropic Messages adapter
 - [ ] OpenAI Responses adapter + 9-combination matrix
 - [ ] provider/key/model store over `migrations/`
 - [ ] admin API + static `web/admin`

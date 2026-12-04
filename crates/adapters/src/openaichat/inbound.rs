@@ -2,37 +2,13 @@
 
 use serde_json::Value;
 
+pub use crate::error::AdapterError;
+use crate::error::{invalid, unsupported};
+
 use gnvipi_protocol::ir::{
     Block, Instruction, InstructionRole, Message, ReasoningConfig, ResponseFormat,
     ResponseFormatType, Role, Tool, ToolChoice, ToolChoiceMode, Usage,
 };
-
-/// Parsing failure: the payload is malformed (`Invalid`) or uses a shape the
-/// adapter cannot represent (`Unsupported`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AdapterError {
-    Invalid(String),
-    Unsupported(String),
-}
-
-impl std::fmt::Display for AdapterError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Invalid(problem) => write!(f, "invalid OpenAI Chat payload: {problem}"),
-            Self::Unsupported(problem) => write!(f, "unsupported OpenAI Chat payload: {problem}"),
-        }
-    }
-}
-
-impl std::error::Error for AdapterError {}
-
-fn invalid(problem: impl Into<String>) -> AdapterError {
-    AdapterError::Invalid(problem.into())
-}
-
-fn unsupported(problem: impl Into<String>) -> AdapterError {
-    AdapterError::Unsupported(problem.into())
-}
 
 fn as_str(value: &Value, field: &str) -> Result<String, AdapterError> {
     value
