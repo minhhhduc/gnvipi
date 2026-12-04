@@ -39,21 +39,24 @@ pub fn encode_request(request: &Request) -> Value {
                 }
             }
             Role::User => {
-                if let Some(content) = encode_blocks(&message.content, Role::User) {
-                    messages.push(json!({"role": "user", "content": content}));
-                }
+                push_parts(
+                    &mut messages,
+                    "user",
+                    encode_parts(&message.content, Role::User),
+                );
             }
             Role::Assistant => {
-                if let Some(content) = encode_blocks(&message.content, Role::Assistant) {
-                    messages.push(json!({"role": "assistant", "content": content}));
-                }
+                push_parts(
+                    &mut messages,
+                    "assistant",
+                    encode_parts(&message.content, Role::Assistant),
+                );
             }
             Role::Tool => {
                 let mut results: Vec<Value> = Vec::new();
                 for block in &message.content {
                     if let Some(result) = &block.tool_result {
-                        let content = encode_blocks(&result.content, Role::Tool)
-                            .unwrap_or_else(|| Value::Array(Vec::new()));
+                        let content = content_value(encode_parts(&result.content, Role::Tool));
                         let mut wire = Map::new();
                         wire.insert("type".into(), Value::String("tool_result".into()));
                         wire.insert(
@@ -67,9 +70,7 @@ pub fn encode_request(request: &Request) -> Value {
                         results.push(Value::Object(wire));
                     }
                 }
-                if !results.is_empty() {
-                    messages.push(json!({"role": "user", "content": results}));
-                }
+                push_parts(&mut messages, "user", results);
             }
         }
     }
@@ -170,14 +171,43 @@ pub fn encode_request(request: &Request) -> Value {
     Value::Object(out)
 }
 
-fn encode_blocks(blocks: &[Block], role: Role) -> Option<Value> {
-    if blocks.is_empty() {
-        return None;
+/// Messages must alternate roles; merge adjacent turns of the same speaker.
+fn push_parts(messages: &mut Vec<Value>, role: &str, parts: Vec<Value>) {
+    if parts.is_empty() {
+        return;
     }
-    if blocks.len() == 1 && blocks[0].block_type == BlockType::Text {
-        return Some(Value::String(blocks[0].text.clone()));
+    if let Some(last) = messages.last_mut() {
+        if last.get("role").and_then(Value::as_str) == Some(role) {
+            let content = last.get_mut("content").expect("message content");
+            let mut merged = match content.take() {
+                Value::Array(items) => items,
+                Value::String(text) => vec![json!({"type": "text", "text": text})],
+                other => vec![other],
+            };
+            merged.extend(parts);
+            *content = Value::Array(merged);
+            return;
+        }
     }
-    let mut parts: Vec<Value> = Vec::new();
+    let content =
+        if parts.len() == 1 && parts[0].get("type").and_then(Value::as_str) == Some("text") {
+            parts[0].get("text").cloned().unwrap_or(Value::Null)
+        } else {
+            Value::Array(parts)
+        };
+    messages.push(json!({"role": role, "content": content}));
+}
+
+/// Single text parts stay plain strings, matching the wire's compact form.
+fn content_value(mut parts: Vec<Value>) -> Value {
+    if parts.len() == 1 && parts[0].get("type").and_then(Value::as_str) == Some("text") {
+        return parts.remove(0).get("text").cloned().unwrap_or(Value::Null);
+    }
+    Value::Array(parts)
+}
+
+fn encode_parts(blocks: &[Block], role: Role) -> Vec<Value> {
+    let mut parts: Vec<Value> = Vec::with_capacity(blocks.len());
     for block in blocks {
         match block.block_type {
             BlockType::Text => parts.push(json!({"type": "text", "text": block.text})),
@@ -224,8 +254,7 @@ fn encode_blocks(blocks: &[Block], role: Role) -> Option<Value> {
             }
             BlockType::ToolResult => {
                 if let Some(result) = &block.tool_result {
-                    let content = encode_blocks(&result.content, Role::Tool)
-                        .unwrap_or(Value::Array(Vec::new()));
+                    let content = content_value(encode_parts(&result.content, Role::Tool));
                     let mut wire = Map::new();
                     wire.insert("type".into(), Value::String("tool_result".into()));
                     wire.insert(
@@ -241,7 +270,7 @@ fn encode_blocks(blocks: &[Block], role: Role) -> Option<Value> {
             }
         }
     }
-    Some(Value::Array(parts))
+    parts
 }
 
 #[cfg(test)]

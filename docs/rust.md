@@ -23,6 +23,11 @@ Cargo and contains no Go code.
 | `crates/adapters` | `anthropic/encode.rs` | `internal/gateway/outbound/anthropic` | 6 |
 | `crates/adapters` | `anthropic/response.rs` | Anthropic response parsing | 2 |
 | `crates/adapters` | `anthropic/stream.rs` | Anthropic SSE stream parsing | 5 |
+| `crates/adapters` | `responses/decode.rs` | `internal/gateway/inbound/openairesponses` | 5 |
+| `crates/adapters` | `responses/encode.rs` | `internal/gateway/outbound/openairesponses` | 5 |
+| `crates/adapters` | `responses/response.rs` | Responses body parsing | 3 |
+| `crates/adapters` | `responses/stream.rs` | Responses SSE stream parsing | 5 |
+| `crates/adapters` | `tests/matrix.rs` | 9-protocol decode/encode matrix | 3 |
 | `crates/worker` | `lib.rs` | new Worker entry (auth, routing, chat pass-through) | 6 |
 
 ## Build and run locally
@@ -59,7 +64,7 @@ Set them as Worker secrets. `.dev.vars` is gitignored; nothing is committed.
 - [x] gwerr wire encoding (3 protocols + SSE)
 - [x] OpenAI Chat adapter (request encode, decode, response, SSE)
 - [x] Anthropic Messages adapter
-- [ ] OpenAI Responses adapter + 9-combination matrix
+- [x] OpenAI Responses adapter + 9-combination matrix
 - [ ] provider/key/model store over `migrations/`
 - [ ] admin API + static `web/admin`
 - [ ] cutover: delete `legacy/go-gateway` dependency, switch CI/release
