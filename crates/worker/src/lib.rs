@@ -10,6 +10,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+mod d1;
+
+pub use d1::D1Db;
+
 use worker::*;
 
 /// Requests above this size are rejected before reaching an upstream.

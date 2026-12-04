@@ -34,9 +34,11 @@ Cargo and contains no Go code.
 | `crates/dispatch` | `limiter.rs` | per-provider concurrency | 4 |
 | `crates/dispatch` | `virtual_models.rs` | automode/cycle/prior-response | 6 |
 | `crates/dispatch` | `relay.rs` | passthrough + cross-protocol translation | 5 |
-| `crates/store` | `migrations.rs` | golang-migrate runner + advisory lock | 1 |
-| `crates/store` | `pg.rs` | `internal/providerstore` + admin schema | 6 |
-| `crates/store` | `snapshot.rs` | routing snapshot | 5 |
+| `crates/store` | `sql.rs` | D1/SQLite `Database` port | 0 |
+| `crates/store` | `ops.rs` | provider/key/model store | 4 |
+| `crates/store` | `sqlite.rs` | native SQLite backend (D1 dialect) | 6 |
+| `crates/store` | `snapshot.rs` | routing snapshot | 4 |
+| `crates/worker` | `d1.rs` | Cloudflare D1 adapter | 0 |
 | `crates/worker` | `lib.rs` | new Worker entry (auth, routing, chat pass-through) | 6 |
 
 ## Build and run locally
@@ -46,6 +48,12 @@ rustup target add wasm32-unknown-unknown
 cargo test --workspace
 cargo check -p gnvipi-worker --target wasm32-unknown-unknown
 (cd crates/worker && worker-build --release)   # bundle: crates/worker/build/
+```
+
+Apply the D1 schema once per database:
+
+```sh
+wrangler d1 migrations apply gnvipi --remote
 ```
 
 `wrangler dev` (outside this repo's scope) runs the bundle locally; deployment is
@@ -75,6 +83,6 @@ Set them as Worker secrets. `.dev.vars` is gitignored; nothing is committed.
 - [x] Anthropic Messages adapter
 - [x] OpenAI Responses adapter + 9-combination matrix
 - [x] dispatch: resolution, fallback, retry, limiter, virtual models, relay
-- [x] provider/key/model store over `migrations/` (Postgres, CI-tested)
+- [x] provider/key/model store over `migrations-d1/` (D1/SQLite dialect, tested natively)
 - [ ] admin API + static `web/admin`
 - [ ] cutover: delete `legacy/go-gateway` dependency, switch CI/release

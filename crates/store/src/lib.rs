@@ -1,21 +1,25 @@
-//! Postgres-backed provider/key/model store.
+//! D1/SQLite store: providers, keys, models, settings and routing snapshots.
 //!
-//! Scope: the v2 admin schema (`migrations/`), a golang-migrate compatible
-//! migration runner guarded by an advisory lock, credential sealing through
-//! [`gnvipi_security::keyring`], and a routing [`Snapshot`] that converts into
-//! `gnvipi-dispatch` structures without touching the database.
-//!
-//! This crate is native-only: the wasm worker receives its routing snapshot
-//! over the wire instead of connecting to Postgres directly.
+//! The same SQLite dialect runs in two places: Cloudflare D1 in the worker and
+//! `rusqlite` in native tests. Statements and row decoding live here; the D1
+//! binding adapter lives in the worker crate.
 
-mod migrations;
 mod model;
-mod pg;
+mod ops;
 mod snapshot;
+mod sql;
 
-pub use migrations::{run_migrations, Migration, MigrationError, MIGRATIONS};
+#[cfg(not(target_arch = "wasm32"))]
+mod sqlite;
+
 pub use model::{
     KeyRecord, ModelRecord, ModelState, ProviderRecord, RoutingPrefs, SecretCipher, Settings,
 };
-pub use pg::{PgStore, StoreError};
+pub use ops::{
+    config_version, delete_model, delete_provider, set_model_hidden, set_routing_prefs,
+    set_setting, snapshot, upsert_key, upsert_model, upsert_provider,
+};
 pub use snapshot::Snapshot;
+pub use sql::{Database, DbError, Row, SqlValue, SCHEMA};
+#[cfg(not(target_arch = "wasm32"))]
+pub use sqlite::SqliteDb;
