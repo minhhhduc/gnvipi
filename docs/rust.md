@@ -45,6 +45,12 @@ Cargo and contains no Go code.
 | `crates/admin` | `tokens.rs` | tokens + OTP reveal | 4 |
 | `crates/admin` | `audit.rs` | audit pagination | 2 |
 | `crates/admin` | `assets.rs` | embedded console assets | 2 |
+| `crates/admin` | `providers.rs` | provider metadata API + probe port | 0 |
+| `crates/admin` | `keys.rs` | provider-key API (redaction, sharing) | 0 |
+| `crates/admin` | `models.rs` | provider models, catalog, masks | 0 |
+| `crates/admin` | `config.rs` | automode/cycle/search | 0 |
+| `crates/admin` | `stats.rs`, `chromes.rs` | documented headless shapes | 0 |
+| `crates/worker` | `admin_glue.rs` | `/admin` assets + JSON API over D1 | 0 |
 
 ## Build and run locally
 
@@ -89,5 +95,5 @@ Set them as Worker secrets. `.dev.vars` is gitignored; nothing is committed.
 - [x] OpenAI Responses adapter + 9-combination matrix
 - [x] dispatch: resolution, fallback, retry, limiter, virtual models, relay
 - [x] provider/key/model store over `migrations-d1/` (D1/SQLite dialect, tested natively)
-- [ ] admin API + static `web/admin`
+- [x] admin API + static `web/admin`
 - [ ] cutover: delete `legacy/go-gateway` dependency, switch CI/release
