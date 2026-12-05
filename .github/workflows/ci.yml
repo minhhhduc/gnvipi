@@ -18,6 +18,7 @@ jobs:
   rust:
     name: Rust
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -33,10 +34,24 @@ jobs:
         run: cargo test --workspace
       - name: Worker target
         run: cargo check -p gnvipi-worker --target wasm32-unknown-unknown
+      - name: Mail worker syntax
+        run: node --check mail-worker/src/index.js
+      - name: Bundle the worker
+        run: |
+          cargo install worker-build --locked
+          (cd crates/worker && worker-build --release)
+          test -f crates/worker/build/worker/shim.mjs
+      - name: Validate worker configs
+        run: |
+          npx --yes wrangler@4 deploy --dry-run --outdir /tmp/dry-gateway
+          npx --yes wrangler@4 deploy --dry-run --config mail-worker/wrangler.jsonc --outdir /tmp/dry-mail
+        env:
+          CI: "true"
 
   frontend:
     name: Frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -63,6 +63,19 @@ wrangler d1 migrations apply gnvipi --remote
   providers/keys/models, config, stats frames, audit, chromes, NVIDIA rescan,
   playground).
 
+## CI/CD
+
+`CI` runs on every push and pull request: fmt, clippy, the workspace tests, the
+wasm check, the mail-worker syntax check, a real `worker-build` bundle, a
+`wrangler deploy --dry-run` for both configs, and the frontend typecheck/tests/
+build with a committed-artifact diff.
+
+`Deploy` runs on `main`, `legacy/rust-gateway` and manual dispatch. It refuses
+to start without `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (a skipped
+deploy used to report success), applies D1 migrations, deploys the gateway and
+the mail relay, then smoke-tests the live site: healthz, the console shell, the
+`/admin` redirect and a 304 on the bundle ETag.
+
 ## Verification
 
 ```sh
