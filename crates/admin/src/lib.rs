@@ -94,6 +94,18 @@ pub async fn handle(state: &AdminState<'_>, request: &Request) -> Response {
     if request.path == "/admin/api" || request.path == "/admin/api/" {
         return json(404, serde_json::json!({"error": "not found"}));
     }
+    // Deep links into the console (e.g. `/admin/login` after a 401) serve the
+    // SPA shell so the client router can take over; the access guard is the
+    // same one the JSON API and the embedded assets use.
+    if matches!(request.method.as_str(), "GET" | "HEAD") && spa_index_for(&request.path) {
+        if let Err(response) = auth::authorize(state, request).await {
+            return response;
+        }
+        let shell = assets::asset("/admin").expect("embedded console shell");
+        return Response::new(200, shell.bytes.to_vec())
+            .header("Content-Type", shell.content_type)
+            .header("Cache-Control", "no-store");
+    }
     if !request.path.starts_with("/admin/api/") {
         return json(404, serde_json::json!({"error": "not found"}));
     }
@@ -332,4 +344,31 @@ pub async fn session_user(
         .await
         .ok()
         .and_then(|access| access.user().cloned())
+}
+
+/// Whether `path` addresses the console shell rather than the JSON API or an
+/// embedded asset. Deep links and future client-side routes must resolve to
+/// the shell instead of a 404.
+pub fn spa_index_for(path: &str) -> bool {
+    matches!(path, "/admin" | "/admin/")
+        || (path.starts_with("/admin/")
+            && !path.starts_with("/admin/api")
+            && assets::asset(path).is_none())
+}
+
+/// Resolves the account a playground request acts for.
+///
+/// Without a requested id the session account is used. Naming a different
+/// account is impersonation: only a superuser (or the built-in root) may do it.
+pub fn playground_target(
+    session_role: &str,
+    session_id: &str,
+    requested: Option<&str>,
+) -> Result<String, &'static str> {
+    match requested.map(str::trim).filter(|id| !id.is_empty()) {
+        None => Ok(session_id.to_owned()),
+        Some(id) if id == session_id => Ok(id.to_owned()),
+        Some(id) if matches!(session_role, "root" | "superuser") => Ok(id.to_owned()),
+        Some(_) => Err("forbidden"),
+    }
 }

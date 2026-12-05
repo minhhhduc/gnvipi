@@ -194,13 +194,35 @@ async fn nvidia_routes(
         Ok(request) => request,
         Err(error) => return Some(Err(error)),
     };
-    if playground_chat {
+    if playground || playground_chat {
         let Some(user) = gnvipi_admin::session_user(state, &admin_request).await else {
             return Some(
                 Response::from_json(&serde_json::json!({"error": "authentication required"}))
                     .map(|response| response.with_status(401)),
             );
         };
+        // The session's own account unless a superuser names another one.
+        let requested = admin_request.query.get("user_id").map(String::as_str);
+        let owner = match gnvipi_admin::playground_target(&user.role, &user.id, requested) {
+            Ok(owner) => owner,
+            Err(message) => {
+                return Some(
+                    Response::from_json(&serde_json::json!({"error": message}))
+                        .map(|response| response.with_status(403)),
+                )
+            }
+        };
+        if !playground_chat {
+            return Some(
+                match crate::nvidia::playground_models(db, Some(&owner)).await {
+                    Ok(models) => Response::from_json(&serde_json::json!({
+                        "models": models, "off": [], "deleted": [], "user_id": owner,
+                    })),
+                    Err(message) => Response::from_json(&serde_json::json!({"error": message}))
+                        .map(|response| response.with_status(500)),
+                },
+            );
+        }
         let body = match request.bytes().await {
             Ok(body) => body,
             Err(error) => return Some(Err(error)),
@@ -221,35 +243,27 @@ async fn nvidia_routes(
                     .map(|response| response.with_status(400)),
             );
         }
-        return Some(crate::inbound::playground_chat(body, env, db, &user.id, model).await);
+        return Some(crate::inbound::playground_chat(body, env, db, &owner, model).await);
     }
     if let Err(response) = gnvipi_admin::authorize_admin(state, &admin_request).await {
         return Some(to_worker_response(response));
     }
-    Some(if playground {
-        match crate::nvidia::playground_models(db).await {
-            Ok(models) => Response::from_json(&serde_json::json!({
-                "models": models, "off": [], "deleted": [],
-            })),
-            Err(message) => Response::from_json(&serde_json::json!({"error": message}))
-                .map(|response| response.with_status(500)),
-        }
-    } else {
-        let html = match crate::nvidia::fetch_catalog(env).await {
-            Ok(html) => html,
-            Err(message) => {
-                return Some(
-                    Response::from_json(&serde_json::json!({"error": message}))
-                        .map(|response| response.with_status(503)),
-                )
-            }
-        };
-        if crate::nvidia::detect_challenge(&html) {
+    let html = match crate::nvidia::fetch_catalog(env).await {
+        Ok(html) => html,
+        Err(message) => {
             return Some(
-                Response::from_json(&serde_json::json!({"error": "captcha required"}))
+                Response::from_json(&serde_json::json!({"error": message}))
                     .map(|response| response.with_status(503)),
-            );
+            )
         }
+    };
+    if crate::nvidia::detect_challenge(&html) {
+        return Some(
+            Response::from_json(&serde_json::json!({"error": "captcha required"}))
+                .map(|response| response.with_status(503)),
+        );
+    }
+    Some(
         match crate::nvidia::rescan(db, &crate::nvidia::parse_catalog(&html)).await {
             Ok(result) => Response::from_json(&serde_json::json!({
                 "added": result.added,
@@ -259,6 +273,6 @@ async fn nvidia_routes(
             })),
             Err(message) => Response::from_json(&serde_json::json!({"error": message}))
                 .map(|response| response.with_status(500)),
-        }
-    })
+        },
+    )
 }

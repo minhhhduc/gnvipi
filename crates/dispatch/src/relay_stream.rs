@@ -121,6 +121,11 @@ pub struct FrameTranslator {
     writer: Option<TargetWriter>,
     committed: bool,
     finished: bool,
+    /// Last usage reported by the upstream, including a usage-only chunk that
+    /// arrives after the terminal event (`Chat` with `include_usage`).
+    last_usage: Option<gnvipi_protocol::ir::Usage>,
+    /// Last non-empty stop reason reported in a `Finish`.
+    stop_reason: Option<String>,
 }
 
 impl FrameTranslator {
@@ -130,10 +135,24 @@ impl FrameTranslator {
             writer: None,
             committed: false,
             finished: false,
+            last_usage: None,
+            stop_reason: None,
         }
     }
 
     pub fn push_event(&mut self, event: &StreamEvent) -> Vec<u8> {
+        // Usage is recorded even after the terminal event was written: the
+        // upstream may send its accounting chunk right after `finish_reason`.
+        if let StreamEvent::Start { usage, .. } | StreamEvent::Finish { usage, .. } = event {
+            if let Some(usage) = usage {
+                self.last_usage = Some(usage.clone());
+            }
+        }
+        if let StreamEvent::Finish { stop_reason, .. } = event {
+            if !stop_reason.is_empty() {
+                self.stop_reason = Some(stop_reason.clone());
+            }
+        }
         if self.finished {
             return Vec::new();
         }
@@ -187,6 +206,16 @@ impl FrameTranslator {
 
     pub fn committed(&self) -> bool {
         self.committed
+    }
+
+    /// Last usage the upstream reported (a late usage-only chunk wins).
+    pub fn last_usage(&self) -> Option<gnvipi_protocol::ir::Usage> {
+        self.last_usage.clone()
+    }
+
+    /// Last non-empty stop reason reported in a `Finish`.
+    pub fn stop_reason(&self) -> Option<String> {
+        self.stop_reason.clone()
     }
 }
 
@@ -298,6 +327,87 @@ mod frame_tests {
         assert!(text.contains("\"content\":\"hi\""), "{text}");
         assert!(text.contains("data: [DONE]"), "{text}");
         assert!(translator.committed());
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+    use gnvipi_protocol::ir::Usage;
+
+    fn usage(input_tokens: i64, output_tokens: i64) -> Usage {
+        Usage {
+            input_tokens,
+            output_tokens,
+            ..Usage::default()
+        }
+    }
+
+    #[test]
+    fn late_usage_chunk_after_finish_updates_last_usage() {
+        let mut translator = FrameTranslator::new(Protocol::AnthropicMessages);
+        assert_eq!(translator.last_usage(), None);
+        assert_eq!(translator.stop_reason(), None);
+
+        let terminal = translator.push_event(&StreamEvent::Finish {
+            stop_reason: "end_turn".into(),
+            usage: Some(usage(3, 4)),
+        });
+        assert!(!terminal.is_empty());
+        assert_eq!(translator.last_usage(), Some(usage(3, 4)));
+        assert_eq!(translator.stop_reason().as_deref(), Some("end_turn"));
+
+        // A usage-only chunk from the upstream arrives after the finish
+        // terminal was already emitted: nothing is written, but the real
+        // usage is still carried for stats.
+        let late = translator.push_event(&StreamEvent::Start {
+            id: "chatcmpl-late".into(),
+            model: "m".into(),
+            usage: Some(usage(7, 11)),
+        });
+        assert!(late.is_empty());
+        assert_eq!(translator.last_usage(), Some(usage(7, 11)));
+        assert_eq!(translator.stop_reason().as_deref(), Some("end_turn"));
+        assert!(translator.finish().is_empty());
+    }
+
+    #[test]
+    fn chat_usage_only_chunk_after_finish_reason_carries_usage() {
+        let mut translator = FrameTranslator::new(Protocol::AnthropicMessages);
+        let mut out = Vec::new();
+        for frame in [
+            "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+            "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":11}}\n\n",
+            "data: [DONE]\n\n",
+        ] {
+            out.extend(
+                translator
+                    .push_frame(Protocol::OpenAIChat, frame.as_bytes())
+                    .unwrap(),
+            );
+        }
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("\"text\":\"hi\""), "{text}");
+        assert!(text.contains("message_stop"), "{text}");
+        assert_eq!(translator.last_usage(), Some(usage(5, 11)));
+        assert_eq!(translator.stop_reason().as_deref(), Some("stop"));
+        assert!(translator.finish().is_empty());
+    }
+
+    #[test]
+    fn synthesized_finish_leaves_stop_reason_unset() {
+        let mut translator = FrameTranslator::new(Protocol::OpenAIChat);
+        translator.push_frame(
+            Protocol::AnthropicMessages,
+            "event: message_start\ndata: {\"message\":{\"id\":\"m\",\"model\":\"x\",\"usage\":{\"input_tokens\":2,\"output_tokens\":0}}}\n\n"
+                .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(translator.stop_reason(), None);
+        assert_eq!(translator.last_usage(), Some(usage(2, 0)));
+        assert!(!translator.finish().is_empty());
+        assert_eq!(translator.stop_reason(), None);
     }
 }
 

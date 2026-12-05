@@ -63,6 +63,15 @@ pub fn detect_challenge(html: &str) -> bool {
     lower.contains("hcaptcha") || lower.contains("cf-challenge") || lower.contains("captcha")
 }
 
+/// Operator-provided cookie for captcha-gated catalog sessions.
+pub fn champion_cookie(raw: &str) -> Option<(String, String)> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    Some(("cookie".to_owned(), raw.to_owned()))
+}
+
 pub async fn fetch_catalog(env: &Env) -> Result<String, String> {
     let url = env
         .var("GNVIPI_NVIDIA_CATALOG_URL")
@@ -71,11 +80,17 @@ pub async fn fetch_catalog(env: &Env) -> Result<String, String> {
     let mut init = RequestInit::new();
     init.with_method(Method::Get);
     let mut request = Request::new_with_init(&url, &init).map_err(|e| e.to_string())?;
-    request
-        .headers_mut()
-        .map_err(|e| e.to_string())?
+    let headers = request.headers_mut().map_err(|e| e.to_string())?;
+    headers
         .set("user-agent", "gnvipi-rust-gateway/0.1")
         .map_err(|e| e.to_string())?;
+    if let Some((name, value)) = champion_cookie(
+        &env.var("GNVIPI_CAPTCHA_CHAMPION")
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+    ) {
+        let _ = headers.set(&name, &value);
+    }
     let mut response = Fetch::Request(request)
         .send()
         .await
@@ -104,6 +119,13 @@ async fn browser_rendering(env: &Env, url: &str) -> Option<String> {
     let headers = request.headers_mut().ok()?;
     let _ = headers.set("authorization", &format!("Bearer {token}"));
     let _ = headers.set("content-type", "application/json");
+    if let Some((name, value)) = champion_cookie(
+        &env.var("GNVIPI_CAPTCHA_CHAMPION")
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+    ) {
+        let _ = headers.set(&name, &value);
+    }
     let mut response = Fetch::Request(request).send().await.ok()?;
     let value: Value = serde_json::from_str(&response.text().await.ok()?).ok()?;
     value
@@ -168,27 +190,65 @@ pub async fn rescan(db: &D1Db, entries: &[CatalogEntry]) -> Result<RescanResult,
     })
 }
 
-pub async fn playground_models(db: &D1Db) -> Result<Vec<Value>, String> {
-    use gnvipi_store::Database;
+pub async fn playground_models(
+    db: &dyn gnvipi_store::Database,
+    owner: Option<&str>,
+) -> Result<Vec<Value>, String> {
+    let snapshot = gnvipi_store::snapshot(db)
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut models: Vec<Value> = Vec::new();
+    for provider in &snapshot.providers {
+        for key in snapshot
+            .keys
+            .iter()
+            .filter(|key| key.provider_id == provider.id && key.enabled)
+            .filter(|key| match owner {
+                Some(owner) => key.owner_id.as_deref() == Some(owner) || key.owner_id.is_none(),
+                None => key.owner_id.is_none(),
+            })
+        {
+            for model in &key.models {
+                let state = snapshot
+                    .model_state
+                    .get(&model.alias)
+                    .copied()
+                    .unwrap_or_default();
+                if state.deleted || model.hidden || state.hidden {
+                    continue;
+                }
+                models.push(json!({
+                    "provider": provider.id,
+                    "alias": model.alias,
+                    "upstream_model": model.upstream_model,
+                    "source": "key",
+                }));
+            }
+        }
+    }
     let rows = db
         .query(
-            "SELECT model, slug, namespace FROM nvidia_models ORDER BY model",
+            "SELECT model, namespace FROM nvidia_models ORDER BY model",
             &[],
         )
         .await
-        .map_err(|e| e.to_string())?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            let id = row.get("model").and_then(Value::as_str).unwrap_or("");
-            json!({
-                "id": id,
-                "name": row.get("slug").and_then(Value::as_str).unwrap_or(id),
-                "publisher": row.get("namespace").and_then(Value::as_str).unwrap_or("nvidia"),
-                "custom": false,
-            })
-        })
-        .collect())
+        .map_err(|error| error.to_string())?;
+    for row in rows {
+        let Some(id) = row.get("model").and_then(Value::as_str) else {
+            continue;
+        };
+        let state = snapshot.model_state.get(id).copied().unwrap_or_default();
+        if state.deleted || state.hidden {
+            continue;
+        }
+        models.push(json!({
+            "provider": row.get("namespace").and_then(Value::as_str).unwrap_or("nvidia"),
+            "alias": id,
+            "upstream_model": id,
+            "source": "nvidia",
+        }));
+    }
+    Ok(models)
 }
 
 #[cfg(test)]
@@ -203,6 +263,15 @@ mod tests {
         assert_eq!(entries[0].slug, "boltz2");
         assert_eq!(entries[0].namespace, "qc69jvmznzxy");
         assert_eq!(entries[1].model, "flux_1-dev");
+    }
+
+    #[test]
+    fn champion_cookie_is_optional_and_passed_verbatim() {
+        assert_eq!(champion_cookie("  "), None);
+        assert_eq!(
+            champion_cookie("cf_clearance=abc"),
+            Some(("cookie".into(), "cf_clearance=abc".into()))
+        );
     }
 
     #[test]

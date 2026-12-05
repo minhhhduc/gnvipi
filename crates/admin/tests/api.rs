@@ -3,8 +3,8 @@
 use parking_lot::Mutex;
 
 use gnvipi_admin::{
-    asset, handle, AdminConfig, AdminState, FakeProber, Mailer, ProbeResult, Request, Response,
-    SentCode,
+    asset, handle, playground_target, spa_index_for, AdminConfig, AdminState, FakeProber, Mailer,
+    ProbeResult, Request, Response, SentCode,
 };
 use gnvipi_security::auth::{hash_password, Params};
 use gnvipi_security::keyring::Keyring;
@@ -523,6 +523,96 @@ async fn unauthenticated_requests_are_rejected() {
 fn assets_are_embedded() {
     assert!(asset("/admin").is_some());
     assert!(asset("/admin/app.js").is_some());
+}
+
+#[test]
+fn spa_shell_covers_console_routes_but_never_the_api_or_assets() {
+    for path in [
+        "/admin",
+        "/admin/",
+        "/admin/login",
+        "/admin/models",
+        "/admin/audit/",
+    ] {
+        assert!(spa_index_for(path), "{path} must serve the console shell");
+    }
+    for path in [
+        "/admin/api",
+        "/admin/api/",
+        "/admin/api/users",
+        "/admin/app.js",
+        "/admin/app.css",
+        "/adminx",
+        "/login",
+    ] {
+        assert!(
+            !spa_index_for(path),
+            "{path} must not serve the console shell"
+        );
+    }
+}
+
+#[test]
+fn playground_target_lets_only_a_superuser_address_another_account() {
+    assert_eq!(playground_target("admin", "u-1", None), Ok("u-1".into()));
+    assert_eq!(playground_target("user", "u-1", Some("")), Ok("u-1".into()));
+    assert_eq!(
+        playground_target("admin", "u-1", Some(" u-1 ")),
+        Ok("u-1".into())
+    );
+    assert_eq!(
+        playground_target("superuser", "u-1", Some("u-2")),
+        Ok("u-2".into())
+    );
+    assert_eq!(
+        playground_target("root", "u-1", Some("u-2")),
+        Ok("u-2".into())
+    );
+    assert_eq!(
+        playground_target("admin", "u-1", Some("u-2")),
+        Err("forbidden")
+    );
+    assert_eq!(
+        playground_target("user", "u-1", Some("u-2")),
+        Err("forbidden")
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn spa_deep_links_share_the_console_access_guard() {
+    let fixture = fixture().await;
+    let anonymous = fixture.call(request("GET", "/admin/login")).await;
+    assert_eq!(anonymous.status, 401);
+
+    let (cookies, csrf) = superuser_auth(&fixture).await;
+    let response = fixture
+        .call(authed(&cookies, &csrf, request("GET", "/admin/login")))
+        .await;
+    assert_eq!(response.status, 200);
+    let content_type = response
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.as_str())
+        .unwrap_or("");
+    assert_eq!(content_type, "text/html; charset=utf-8");
+    assert_eq!(
+        response
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("cache-control"))
+            .map(|(_, value)| value.as_str())
+            .collect::<Vec<_>>(),
+        vec!["no-store"]
+    );
+    let shell = String::from_utf8_lossy(&response.body).into_owned();
+    assert!(shell.contains("/admin/app.js"), "served the console shell");
+
+    let deep = fixture
+        .call(authed(&cookies, &csrf, request("GET", "/admin/models")))
+        .await;
+    assert_eq!(deep.status, 200);
+    assert_eq!(deep.body, response.body);
 }
 
 async fn superuser_auth(fixture: &Fixture) -> (String, String) {

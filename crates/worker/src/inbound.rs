@@ -6,7 +6,7 @@ use worker::ByteStream;
 use worker::{Fetch, Method, Request, RequestInit, Response, Result};
 
 use gnvipi_adapters::{anthropic, openaichat, responses};
-use gnvipi_dispatch::{translate_response, FrameTranslator};
+use gnvipi_dispatch::{translate_response, triggers_fallback, Failure, FrameTranslator};
 use gnvipi_protocol::gwerr::{kind_from_http_status, Error as GwError};
 use gnvipi_protocol::gwerr_encode;
 use gnvipi_protocol::ir::{Protocol, Request as IrRequest};
@@ -85,16 +85,16 @@ pub async fn proxy(
     }
     let wants_stream = ir.stream;
 
-    let upstream = if let Some(db) = db {
-        match gateway_d1::resolve(env, db, owner, &ir.model).await {
-            Ok(upstream) => upstream,
+    let candidates = if let Some(db) = db {
+        match gateway_d1::resolve_candidates(env, db, owner, &ir.model).await {
+            Ok(candidates) => candidates,
             Err(message) => return error_response(inbound, 503, message),
         }
     } else {
-        None
+        Vec::new()
     };
 
-    let Some(upstream) = upstream else {
+    if candidates.is_empty() {
         // Environment providers keep the pre-D1 dev path for Chat only.
         if inbound == Protocol::OpenAIChat {
             if let Some(config) = config {
@@ -108,117 +108,156 @@ pub async fn proxy(
             404,
             format!("no provider serves model {:?}", ir.model),
         );
-    };
-
-    ir.model = upstream.model.clone();
-    let upstream_protocol =
-        gnvipi_protocol::ir::parse_protocol(&upstream.protocol).unwrap_or(Protocol::OpenAIChat);
-    let mut outbound = encode_request(upstream_protocol, &ir);
-    merge_extra_body(&mut outbound, &upstream.extra_body);
-    let outbound_body = serde_json::to_vec(&outbound)
-        .map_err(|error| worker::Error::RustError(error.to_string()))?;
-
-    let mut init = RequestInit::new();
-    init.with_method(Method::Post)
-        .with_body(Some(JsValue::from_str(&String::from_utf8_lossy(
-            &outbound_body,
-        ))));
-    let mut upstream_request = Request::new_with_init(&upstream.url, &init)?;
-    upstream_request
-        .headers_mut()?
-        .set("content-type", "application/json")?;
-    for (name, value) in &upstream.headers {
-        upstream_request.headers_mut()?.set(name, value)?;
     }
 
-    let mut response = match Fetch::Request(upstream_request).send().await {
-        Ok(response) => response,
-        Err(error) => {
+    let total = candidates.len();
+    let mut last_failure: Option<(u16, String, Protocol)> = None;
+
+    for (attempt, upstream) in candidates.iter().enumerate() {
+        ir.model = upstream.model.clone();
+        let upstream_protocol =
+            gnvipi_protocol::ir::parse_protocol(&upstream.protocol).unwrap_or(Protocol::OpenAIChat);
+        let mut outbound = encode_request(upstream_protocol, &ir);
+        merge_extra_body(&mut outbound, &upstream.extra_body);
+        let outbound_body = serde_json::to_vec(&outbound)
+            .map_err(|error| worker::Error::RustError(error.to_string()))?;
+
+        let mut init = RequestInit::new();
+        init.with_method(Method::Post)
+            .with_body(Some(JsValue::from_str(&String::from_utf8_lossy(
+                &outbound_body,
+            ))));
+        let mut upstream_request = Request::new_with_init(&upstream.url, &init)?;
+        upstream_request
+            .headers_mut()?
+            .set("content-type", "application/json")?;
+        for (name, value) in &upstream.headers {
+            upstream_request.headers_mut()?.set(name, value)?;
+        }
+
+        let mut response = match Fetch::Request(upstream_request).send().await {
+            Ok(response) => response,
+            Err(error) => {
+                // A transport failure always triggers failover while a
+                // candidate remains.
+                let message = error.to_string();
+                record_event(
+                    db,
+                    &ir.model,
+                    None,
+                    started_ms,
+                    None,
+                    wants_stream,
+                    Some(message.clone()),
+                )
+                .await;
+                last_failure = Some((502, message, upstream_protocol));
+                if attempt + 1 < total {
+                    continue;
+                }
+                break;
+            }
+        };
+        let status = response.status_code();
+        let content_type = response.headers().get("content-type").ok().flatten();
+
+        if status >= 400 {
+            let text = response.text().await.unwrap_or_default();
+            let message = upstream_error_message(&text);
             record_event(
                 db,
                 &ir.model,
                 None,
                 started_ms,
+                None,
                 wants_stream,
-                Some(error.to_string()),
+                Some(message.clone()),
             )
             .await;
-            return error_response(inbound, 502, error.to_string());
+            last_failure = Some((status, message, upstream_protocol));
+            if should_try_next(status, &upstream.fallback_statuses, attempt, total) {
+                continue;
+            }
+            break;
         }
-    };
-    let status = response.status_code();
-    let content_type = response.headers().get("content-type").ok().flatten();
 
-    if status >= 400 {
-        let text = response.text().await.unwrap_or_default();
-        let message = upstream_error_message(&text);
-        record_event(
-            db,
-            &ir.model,
-            None,
-            started_ms,
-            wants_stream,
-            Some(message.clone()),
-        )
-        .await;
-        if wants_stream && inbound != upstream_protocol {
-            let error = GwError {
-                status,
-                kind: kind_from_http_status(status),
-                message,
-                ..GwError::default()
+        // The upstream accepted the request: from here on there is no failover.
+        if wants_stream
+            && content_type
+                .as_deref()
+                .map(|value| value.starts_with("text/event-stream"))
+                .unwrap_or(false)
+        {
+            if upstream_protocol == inbound {
+                let mut out = Response::from_stream(response.stream()?)?.with_status(status);
+                out.headers_mut().set("content-type", "text/event-stream")?;
+                out.headers_mut().set("cache-control", "no-store")?;
+                out.headers_mut().set("x-accel-buffering", "no")?;
+                return Ok(out);
+            }
+            let stats = StreamStats {
+                // The D1 handle must outlive this request's borrows because the
+                // translator records the terminal event while streaming.
+                db: if db.is_some() {
+                    env.d1("DB").ok().map(D1Db::new)
+                } else {
+                    None
+                },
+                model: ir.model.clone(),
+                started_ms,
             };
-            let bytes = gwerr_encode::encode_sse_error(inbound, &error, "translated");
-            let mut out = Response::from_bytes(bytes)?.with_status(200);
-            out.headers_mut().set("content-type", "text/event-stream")?;
-            return Ok(out);
+            return translated_stream(response.stream()?, upstream_protocol, inbound, stats);
         }
-        return error_response(inbound, status, message);
-    }
 
-    if wants_stream
-        && content_type
-            .as_deref()
-            .map(|value| value.starts_with("text/event-stream"))
-            .unwrap_or(false)
-    {
+        let bytes = response.bytes().await?;
         if upstream_protocol == inbound {
-            let mut out = Response::from_stream(response.stream()?)?.with_status(status);
-            out.headers_mut().set("content-type", "text/event-stream")?;
-            out.headers_mut().set("cache-control", "no-store")?;
-            out.headers_mut().set("x-accel-buffering", "no")?;
+            let usage = serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|value| usage_of(inbound, &value));
+            record_event(db, &ir.model, usage, started_ms, None, false, None).await;
+            let mut out = Response::from_bytes(bytes)?.with_status(status);
+            if let Some(content_type) = content_type {
+                out.headers_mut().set("content-type", &content_type)?;
+            }
             return Ok(out);
         }
-        return translated_stream(response.stream()?, upstream_protocol, inbound);
+        let source: Value = match serde_json::from_slice(&bytes) {
+            Ok(value) => value,
+            Err(_) => return error_response(inbound, 502, "upstream body is not JSON"),
+        };
+        let usage = usage_of(upstream_protocol, &source);
+        return match translate_response(upstream_protocol, inbound, &source) {
+            Ok(translated) => {
+                record_event(db, &ir.model, usage, started_ms, None, false, None).await;
+                let mut out =
+                    Response::from_bytes(translated.to_string().into_bytes())?.with_status(status);
+                out.headers_mut().set("content-type", "application/json")?;
+                Ok(out)
+            }
+            Err(error) => error_response(inbound, 502, error.to_string()),
+        };
     }
 
-    let bytes = response.bytes().await?;
-    if upstream_protocol == inbound {
-        let usage = serde_json::from_slice::<Value>(&bytes)
-            .ok()
-            .and_then(|value| usage_of(inbound, &value));
-        record_event(db, &ir.model, usage, started_ms, false, None).await;
-        let mut out = Response::from_bytes(bytes)?.with_status(status);
-        if let Some(content_type) = content_type {
-            out.headers_mut().set("content-type", &content_type)?;
-        }
+    let (status, message, last_protocol) = last_failure.unwrap_or_else(|| {
+        (
+            502,
+            "upstream request failed".to_owned(),
+            Protocol::OpenAIChat,
+        )
+    });
+    if wants_stream && inbound != last_protocol {
+        let error = GwError {
+            status,
+            kind: kind_from_http_status(status),
+            message,
+            ..GwError::default()
+        };
+        let bytes = gwerr_encode::encode_sse_error(inbound, &error, "translated");
+        let mut out = Response::from_bytes(bytes)?.with_status(200);
+        out.headers_mut().set("content-type", "text/event-stream")?;
         return Ok(out);
     }
-    let source: Value = match serde_json::from_slice(&bytes) {
-        Ok(value) => value,
-        Err(_) => return error_response(inbound, 502, "upstream body is not JSON"),
-    };
-    let usage = usage_of(upstream_protocol, &source);
-    match translate_response(upstream_protocol, inbound, &source) {
-        Ok(translated) => {
-            record_event(db, &ir.model, usage, started_ms, false, None).await;
-            let mut out =
-                Response::from_bytes(translated.to_string().into_bytes())?.with_status(status);
-            out.headers_mut().set("content-type", "application/json")?;
-            Ok(out)
-        }
-        Err(error) => error_response(inbound, 502, error.to_string()),
-    }
+    error_response(inbound, status, message)
 }
 
 async fn send_env_chat(body: Vec<u8>, provider: &crate::ProviderConfig) -> Result<Response> {
@@ -280,17 +319,29 @@ fn usage_of(protocol: Protocol, body: &Value) -> Option<gnvipi_protocol::ir::Usa
     Some(response.usage)
 }
 
+/// Failover decision for one attempt: only while a candidate remains and the
+/// failure is one this route triggers on (empty `statuses` means the dispatcher
+/// default: 408, 429, 5xx).
+fn should_try_next(status: u16, statuses: &[u16], attempt: usize, total: usize) -> bool {
+    attempt + 1 < total && triggers_fallback(&Failure::status(status), statuses)
+}
+
 async fn record_event(
     db: Option<&D1Db>,
     model: &str,
     usage: Option<gnvipi_protocol::ir::Usage>,
     started_ms: i64,
+    first_byte_ms: Option<i64>,
     streamed: bool,
     error: Option<String>,
 ) {
     let Some(db) = db else { return };
     let now = worker::Date::now().as_millis() as i64;
     let usage = usage.unwrap_or_default();
+    let ms = now.saturating_sub(started_ms);
+    let ttfb_ms = first_byte_ms
+        .map(|first| first.saturating_sub(started_ms))
+        .unwrap_or(ms);
     let _ = gnvipi_store::record_stats(
         db,
         &gnvipi_store::StatsEvent {
@@ -299,8 +350,8 @@ async fn record_event(
             model: model.to_owned(),
             input_tokens: usage.input_tokens,
             output_tokens: usage.output_tokens,
-            ms: now.saturating_sub(started_ms),
-            ttfb_ms: now.saturating_sub(started_ms),
+            ms,
+            ttfb_ms,
             streamed,
             error,
         },
@@ -324,55 +375,100 @@ fn upstream_error_message(text: &str) -> String {
 
 // --- translated streaming ---------------------------------------------------
 
+/// Stats carried into the translated stream so the terminal event is recorded
+/// once the relay ends. `db` is taken when recorded, so a stream that fails and
+/// then drains its tail cannot double count.
+struct StreamStats {
+    db: Option<D1Db>,
+    model: String,
+    started_ms: i64,
+}
+
 fn translated_stream(
     upstream: ByteStream,
     source: Protocol,
     inbound: Protocol,
+    stats: StreamStats,
 ) -> Result<Response> {
     use futures_util::StreamExt;
 
-    let state = (
+    struct State {
+        upstream: ByteStream,
+        translator: FrameTranslator,
+        buffer: Vec<u8>,
+        ended: bool,
+        stats: StreamStats,
+        first_byte_ms: Option<i64>,
+    }
+
+    impl State {
+        fn mark_first_byte(&mut self) {
+            self.first_byte_ms
+                .get_or_insert_with(|| worker::Date::now().as_millis() as i64);
+        }
+
+        async fn record_terminal(&mut self, error: Option<String>) {
+            let Some(db) = self.stats.db.take() else {
+                return;
+            };
+            record_event(
+                Some(&db),
+                &self.stats.model,
+                self.translator.last_usage(),
+                self.stats.started_ms,
+                self.first_byte_ms,
+                true,
+                error,
+            )
+            .await;
+        }
+    }
+
+    let state = State {
         upstream,
-        FrameTranslator::new(inbound),
-        Vec::<u8>::new(),
-        false,
-    );
-    let stream = futures_util::stream::unfold(
-        state,
-        move |(mut upstream, mut translator, mut buffer, mut ended)| async move {
-            loop {
-                if let Some(frame) = take_frame(&mut buffer) {
-                    match translator.push_frame(source, &frame) {
-                        Ok(out) if !out.is_empty() => {
-                            return Some((Ok(out), (upstream, translator, buffer, ended)))
-                        }
-                        Ok(_) => continue,
-                        Err(error) => {
-                            return Some((
-                                Err(worker::Error::RustError(error.to_string())),
-                                (upstream, translator, buffer, ended),
-                            ))
-                        }
+        translator: FrameTranslator::new(inbound),
+        buffer: Vec::new(),
+        ended: false,
+        stats,
+        first_byte_ms: None,
+    };
+    let stream = futures_util::stream::unfold(state, move |mut state| async move {
+        loop {
+            if let Some(frame) = take_frame(&mut state.buffer) {
+                match state.translator.push_frame(source, &frame) {
+                    Ok(out) if !out.is_empty() => {
+                        state.mark_first_byte();
+                        return Some((Ok(out), state));
                     }
-                }
-                if ended {
-                    let tail = translator.finish();
-                    if !tail.is_empty() {
-                        ended = false;
-                        return Some((Ok(tail), (upstream, translator, buffer, ended)));
+                    Ok(_) => continue,
+                    Err(error) => {
+                        let message = error.to_string();
+                        state.record_terminal(Some(message.clone())).await;
+                        return Some((Err(worker::Error::RustError(message)), state));
                     }
-                    return None;
-                }
-                match upstream.next().await {
-                    Some(Ok(chunk)) => buffer.extend_from_slice(&chunk),
-                    Some(Err(error)) => {
-                        return Some((Err(error), (upstream, translator, buffer, true)))
-                    }
-                    None => ended = true,
                 }
             }
-        },
-    );
+            if state.ended {
+                let tail = state.translator.finish();
+                if !tail.is_empty() {
+                    state.mark_first_byte();
+                    return Some((Ok(tail), state));
+                }
+                state.record_terminal(None).await;
+                return None;
+            }
+            match state.upstream.next().await {
+                Some(Ok(chunk)) => state.buffer.extend_from_slice(&chunk),
+                Some(Err(error)) => {
+                    state.ended = true;
+                    let message = error.to_string();
+                    state.record_terminal(Some(message.clone())).await;
+                    return Some((Err(error), state));
+                }
+                None => state.ended = true,
+            }
+        }
+    });
     Response::from_stream(stream)
 }
 
@@ -485,5 +581,23 @@ mod tests {
         assert_eq!(take_frame(&mut buffer), Some(b"data: b\n\n".to_vec()));
         assert_eq!(take_frame(&mut buffer), None);
         assert_eq!(buffer, b"partial");
+    }
+
+    #[test]
+    fn tries_the_next_candidate_only_before_the_commit_and_on_trigger() {
+        // A later candidate exists and the status is a default trigger.
+        assert!(should_try_next(503, &[], 0, 2));
+        assert!(should_try_next(429, &[], 0, 3));
+        assert!(should_try_next(408, &[], 0, 3));
+        // Default triggers do not cover client errors.
+        assert!(!should_try_next(400, &[], 0, 2));
+        assert!(!should_try_next(401, &[], 0, 2));
+        // No candidate left.
+        assert!(!should_try_next(503, &[], 1, 2));
+        assert!(!should_try_next(503, &[], 0, 1));
+        // An explicit list replaces the default set entirely.
+        assert!(!should_try_next(503, &[429], 0, 2));
+        assert!(should_try_next(429, &[429], 0, 2));
+        assert!(!should_try_next(429, &[503], 0, 2));
     }
 }
