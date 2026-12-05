@@ -2,6 +2,10 @@
 //! environment, static assets and the JSON API.
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use base64::Engine;
+use sha2::{Digest, Sha256};
 
 use gnvipi_admin::{
     asset, handle, AdminConfig, AdminState, Request as AdminRequest, Response as AdminResponse,
@@ -100,7 +104,106 @@ fn to_worker_response(response: AdminResponse) -> Result<Response> {
     Ok(out)
 }
 
-pub async fn handle_admin(
+pub async fn handle_admin(request: worker::Request, env: &Env, method: &str) -> Result<Response> {
+    let api = request.path().starts_with("/admin/api");
+    let response = admin_response(request, env, method).await?;
+    Ok(harden(response, api))
+}
+
+/// Security headers for every console response (Cloudflare Workers guidance:
+/// strict CSP, no sniffing, no framing, no referrer leakage).
+fn harden(mut response: Response, api: bool) -> Response {
+    let headers = response.headers_mut();
+    let _ = headers.set("x-content-type-options", "nosniff");
+    let _ = headers.set("referrer-policy", "no-referrer");
+    let _ = headers.set("x-frame-options", "DENY");
+    let _ = headers.set("permissions-policy", "camera=(), microphone=(), geolocation=()");
+    let _ = headers.set(
+        "strict-transport-security",
+        "max-age=31536000; includeSubDomains",
+    );
+    let _ = headers.set("content-security-policy", csp_header());
+    if api {
+        let _ = headers.set("cache-control", "no-store");
+    }
+    response
+}
+
+fn sha_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// The console shell with cache-busting asset URLs so the bundles can be
+/// cached forever: a new deploy changes the hash and therefore the URL.
+fn shell_html() -> &'static [u8] {
+    static SHELL: OnceLock<Vec<u8>> = OnceLock::new();
+    SHELL.get_or_init(|| {
+        let base = asset("/").map(|asset| asset.bytes).unwrap_or_default();
+        let js = asset("/admin/app.js").map(|asset| asset.bytes).unwrap_or_default();
+        let css = asset("/admin/app.css").map(|asset| asset.bytes).unwrap_or_default();
+        let js_url = format!("/admin/app.js?v={}", &sha_hex(js)[..12]);
+        let css_url = format!("/admin/app.css?v={}", &sha_hex(css)[..12]);
+        let with_js = replace_bytes(base, b"/admin/app.js", js_url.as_bytes());
+        replace_bytes(&with_js, b"/admin/app.css", css_url.as_bytes())
+    })
+}
+
+fn replace_bytes(haystack: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(haystack.len() + to.len());
+    let mut index = 0;
+    while index < haystack.len() {
+        if haystack[index..].starts_with(from) {
+            out.extend_from_slice(to);
+            index += from.len();
+        } else {
+            out.push(haystack[index]);
+            index += 1;
+        }
+    }
+    out
+}
+
+fn csp_header() -> &'static str {
+    static CSP: OnceLock<String> = OnceLock::new();
+    CSP.get_or_init(|| {
+        let shell = asset("/").map(|asset| asset.bytes).unwrap_or_default();
+        let hash = inline_script_hash(shell);
+        format!(
+            "default-src 'self'; script-src 'self' 'sha256-{hash}'; style-src 'self' 'unsafe-inline';              img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none';              frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        )
+    })
+}
+
+/// CSP hashes the exact bytes between `<script>` and `</script>`; the shell
+/// carries one inline script (the theme bootstrap).
+fn inline_script_hash(html: &[u8]) -> String {
+    let text = String::from_utf8_lossy(html);
+    let Some(start) = text.find("<script>") else {
+        return String::new();
+    };
+    let after = start + "<script>".len();
+    let Some(end) = text[after..].find("</script>") else {
+        return String::new();
+    };
+    base64::engine::general_purpose::STANDARD.encode(Sha256::digest(&html[after..after + end]))
+}
+
+fn header_is(request: &worker::Request, name: &str, etag: &str) -> bool {
+    request
+        .headers()
+        .get(name)
+        .ok()
+        .flatten()
+        .map(|value| value.split(',').any(|part| part.trim() == etag))
+        .unwrap_or(false)
+}
+
+async fn admin_response(
     mut request: worker::Request,
     env: &Env,
     method: &str,
@@ -161,18 +264,28 @@ pub async fn handle_admin(
             .with_headers(headers));
     }
 
-    if let Some(asset) = asset(&path) {
+    if let Some(entry) = asset(&path) {
         if method != "GET" && method != "HEAD" {
             return Ok(Response::empty()?.with_status(405));
         }
-        return Ok(Response::from_bytes(asset.bytes.to_vec())?
+        let shell = entry.path == "/";
+        let body = if shell { shell_html() } else { entry.bytes };
+        let etag = format!("\"{}\"", sha_hex(body));
+        let cache = if shell {
+            "no-cache"
+        } else {
+            "public, max-age=31536000, immutable"
+        };
+        let headers = Headers::new();
+        headers.set("Content-Type", entry.content_type)?;
+        headers.set("Cache-Control", cache)?;
+        headers.set("ETag", &etag)?;
+        if header_is(&request, "if-none-match", &etag) {
+            return Ok(Response::empty()?.with_status(304).with_headers(headers));
+        }
+        return Ok(Response::from_bytes(body.to_vec())?
             .with_status(200)
-            .with_headers({
-                let headers = Headers::new();
-                headers.set("Content-Type", asset.content_type)?;
-                headers.set("Cache-Control", "no-store")?;
-                headers
-            }));
+            .with_headers(headers));
     }
 
     let body = request.bytes().await?;

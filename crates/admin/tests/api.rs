@@ -8,7 +8,7 @@ use gnvipi_admin::{
 };
 use gnvipi_security::auth::{hash_password, Params};
 use gnvipi_security::keyring::Keyring;
-use gnvipi_store::{create_user, Database, NewUser, SqliteDb};
+use gnvipi_store::{create_user, token_by_id, Database, NewUser, SqliteDb};
 use serde_json::{json, Value};
 
 const NOW: i64 = 1_700_000_000_000;
@@ -1213,4 +1213,41 @@ async fn key_secret_reveal_requires_the_mailed_otp() {
         ),
     );
     assert_eq!(fixture.call(reuse).await.status, 400);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn purging_a_token_deletes_the_row_that_revoking_keeps() {
+    let fixture = fixture().await;
+    let (cookies, csrf) = superuser_auth(&fixture).await;
+
+    let create = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            "/admin/api/tokens",
+            json!({"name": "purge-me", "kind": "gateway"}),
+        ),
+    );
+    let response = fixture.call(create).await;
+    assert_eq!(response.status, 201);
+    let id = body(&response)["id"].as_str().unwrap().to_owned();
+
+    let revoke = authed(&cookies, &csrf, request("DELETE", &format!("/admin/api/tokens/{id}")));
+    assert_eq!(fixture.call(revoke).await.status, 200);
+    assert!(
+        token_by_id(&fixture.db, &id).await.unwrap().is_some(),
+        "revoking keeps the row for the audit trail"
+    );
+
+    let purge = authed(
+        &cookies,
+        &csrf,
+        request("DELETE", &format!("/admin/api/tokens/{id}?purge=1")),
+    );
+    assert_eq!(fixture.call(purge).await.status, 200);
+    assert!(
+        token_by_id(&fixture.db, &id).await.unwrap().is_none(),
+        "purging removes the row"
+    );
 }

@@ -150,7 +150,8 @@ export default {
       return new Response("not found", { status: 404 });
     }
     const auth = request.headers.get("authorization") || "";
-    if (!env.MAIL_TOKEN || auth !== `Bearer ${env.MAIL_TOKEN}`) {
+    const presented = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+    if (!(await secretMatches(presented, env.MAIL_TOKEN || ""))) {
       return new Response("forbidden", { status: 403 });
     }
 
@@ -160,10 +161,11 @@ export default {
     } catch {
       return json({ error: "invalid json" }, 400);
     }
-    const to = typeof body?.to === "string" ? body.to.trim() : "";
-    const subject = typeof body?.subject === "string" ? body.subject.trim() : "";
+    // Header values must never carry CR/LF: that is SMTP header injection.
+    const to = headerValue(body?.to, 254);
+    const subject = headerValue(body?.subject, 200);
     const text = typeof body?.text === "string" ? body.text : "";
-    if (!to.includes("@") || !subject || !text) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) || !subject || !text) {
       return json({ error: "to, subject and text are required" }, 400);
     }
 
@@ -175,6 +177,27 @@ export default {
     }
   },
 };
+
+/** Strips CR/LF and control characters, then trims to a header-size budget. */
+function headerValue(raw, maxLength) {
+  if (typeof raw !== "string") return "";
+  return raw.replace(/[\r\n\u0000-\u001f\u007f]+/g, " ").trim().slice(0, maxLength);
+}
+
+/** Compares fixed-length digests so the token comparison does not leak bytes. */
+async function secretMatches(presented, expected) {
+  if (!expected || typeof presented !== "string") return false;
+  const encoder = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(presented)),
+    crypto.subtle.digest("SHA-256", encoder.encode(expected)),
+  ]);
+  const left = new Uint8Array(a);
+  const right = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < left.length; i += 1) diff |= left[i] ^ right[i];
+  return diff === 0;
+}
 
 function json(value, status = 200) {
   return new Response(JSON.stringify(value), {

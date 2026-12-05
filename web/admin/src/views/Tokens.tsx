@@ -31,6 +31,7 @@ type DialogState =
   | { kind: "create" }
   | { kind: "created"; token: string; name: string }
   | { kind: "revoke"; token: TokenRecord }
+  | { kind: "delete"; token: TokenRecord }
   | null;
 
 function statusPill(status: TokenStatus) {
@@ -228,14 +229,25 @@ export function TokensView({ user }: { user: AdminUser }) {
                             Show
                           </button>
                         )}
-                        <button
-                          class="btn btn-sm btn-danger"
-                          disabled={status === "revoked"}
-                          title={status === "revoked" ? "Already revoked" : "Revoke this token"}
-                          onClick={() => setDialog({ kind: "revoke", token })}
-                        >
-                          Revoke
-                        </button>
+                        {status === "revoked" ? (
+                          <button
+                            class="btn btn-sm btn-danger"
+                            type="button"
+                            title="Delete this token row"
+                            onClick={() => setDialog({ kind: "delete", token })}
+                          >
+                            Delete
+                          </button>
+                        ) : (
+                          <button
+                            class="btn btn-sm btn-danger"
+                            type="button"
+                            title="Revoke this token"
+                            onClick={() => setDialog({ kind: "revoke", token })}
+                          >
+                            Revoke
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -269,6 +281,13 @@ export function TokensView({ user }: { user: AdminUser }) {
       )}
       {dialog?.kind === "created" && (
         <CreatedTokenDialog token={dialog.token} name={dialog.name} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === "delete" && (
+        <DeleteTokenDialog
+          token={dialog.token}
+          onClose={() => setDialog(null)}
+          onDeleted={() => { setDialog(null); toast("Token deleted"); void load(); }}
+        />
       )}
       {dialog?.kind === "revoke" && (
         <RevokeTokenDialog
@@ -449,6 +468,42 @@ function CreatedTokenDialog({ token, name, onClose }: { token: string; name: str
         <p class="m-0">Copy this token now. It is stored hashed and cannot be shown again.</p>
         <textarea class="input mono h-20 select-all" readOnly value={token} aria-label="New token" />
         <button class="btn" type="button" onClick={() => void copy()}>{copied ? "Copied" : "Copy token"}</button>
+      </div>
+    </Dialog>
+  );
+}
+
+function DeleteTokenDialog({
+  token,
+  onClose,
+  onDeleted,
+}: {
+  token: TokenRecord;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const remove = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/admin/api/tokens/${token.id}?purge=1`, { method: "DELETE" });
+      onDeleted();
+    } catch (err) {
+      setError(message(err));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog title={`Delete “${token.name}”?`} confirmLabel="Delete row" danger onConfirm={() => void remove()} onCancel={onClose} busy={busy}>
+      <div class="space-y-2">
+        <p class="m-0">
+          Removes the revoked token row from the database. The audit trail keeps a record of the deletion; the token itself is already dead.
+        </p>
+        {error && <div role="alert" class="rounded-lg border border-bad bg-bad-soft px-3 py-2 text-xs text-bad">{error}</div>}
       </div>
     </Dialog>
   );

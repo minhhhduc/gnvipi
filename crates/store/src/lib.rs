@@ -6,6 +6,7 @@
 
 mod auth;
 mod clock;
+mod maintenance;
 mod model;
 mod ops;
 mod snapshot;
@@ -16,7 +17,7 @@ mod stats;
 mod sqlite;
 
 pub use auth::{
-    append_audit, count_users, create_session, create_token, create_user, delete_user,
+    append_audit, count_users, create_session, create_token, create_user, delete_token, delete_user,
     failed_attempts_since, list_audit, list_tokens, list_users, lock_user, mark_login,
     record_login, revoke_session, revoke_token, revoke_user_sessions, session_user, set_password,
     token_by_hash, token_by_id, token_reveal_cipher, touch_session, touch_token, update_user,
@@ -24,6 +25,7 @@ pub use auth::{
     UserCredential, UserRecord,
 };
 pub use clock::{iso_from_ms, shift_minutes};
+pub use maintenance::{prune, PruneReport};
 pub use model::{
     KeyRecord, ModelRecord, ModelState, ProviderRecord, RoutingPrefs, SecretCipher, Settings,
 };

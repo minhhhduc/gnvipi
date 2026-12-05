@@ -4,6 +4,8 @@ use gnvipi_security::auth::{
     hash_password, new_session_token, token_digest, validate_password, verify_password, Params,
 };
 use gnvipi_security::csrf::{check_origin, new_csrf_token, valid_double_submit};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 use gnvipi_store::{
     append_audit, count_users, create_session, failed_attempts_since, lock_user, mark_login,
     record_login, revoke_session, session_user, set_password, touch_session, user_by_username,
@@ -100,7 +102,15 @@ pub async fn authorize(state: &AdminState<'_>, request: &Request) -> Result<Acce
         } else {
             header_token
         };
-        if !supplied.is_empty() && supplied == state.config.admin_token {
+        // Compare digests in constant time so the bootstrap secret does not
+        // leak through response timing.
+        let matches = !supplied.is_empty()
+            && supplied.len() == state.config.admin_token.len()
+            && bool::from(
+                Sha256::digest(supplied.as_bytes())
+                    .ct_eq(&Sha256::digest(state.config.admin_token.as_bytes())),
+            );
+        if matches {
             let users = count_users(state.db).await.unwrap_or(0);
             if users > 0 {
                 // In database mode the configured token is bootstrap-only.

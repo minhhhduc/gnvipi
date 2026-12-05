@@ -272,28 +272,6 @@ pub async fn playground_models(
             }
         }
     }
-    let rows = db
-        .query(
-            "SELECT model, namespace FROM nvidia_models ORDER BY model",
-            &[],
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-    for row in rows {
-        let Some(id) = row.get("model").and_then(Value::as_str) else {
-            continue;
-        };
-        let state = snapshot.model_state.get(id).copied().unwrap_or_default();
-        if state.deleted || state.hidden {
-            continue;
-        }
-        models.push(json!({
-            "provider": row.get("namespace").and_then(Value::as_str).unwrap_or("nvidia"),
-            "alias": id,
-            "upstream_model": id,
-            "source": "nvidia",
-        }));
-    }
     Ok(models)
 }
 

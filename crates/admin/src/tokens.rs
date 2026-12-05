@@ -5,7 +5,7 @@ use gnvipi_security::auth::{
     TOKEN_KIND_GATEWAY,
 };
 use gnvipi_store::{
-    append_audit, create_token, iso_from_ms, list_tokens, revoke_token, shift_minutes, token_by_id,
+    append_audit, create_token, delete_token, iso_from_ms, list_tokens, revoke_token, shift_minutes, token_by_id,
     token_reveal_cipher, user_by_id, NewAudit, NewToken, TokenRecord,
 };
 use serde_json::json;
@@ -199,7 +199,7 @@ pub async fn create(state: &AdminState<'_>, access: &Access, request: &Request) 
 pub async fn revoke(
     state: &AdminState<'_>,
     access: &Access,
-    _request: &Request,
+    request: &Request,
     id: &str,
 ) -> Response {
     let token = match token_by_id(state.db, id).await {
@@ -209,6 +209,37 @@ pub async fn revoke(
     };
     if !can_access(access, &token) {
         return error(403, "forbidden");
+    }
+    // `?purge=1` removes the row; a plain DELETE only revokes it.
+    let purge = matches!(
+        request.query.get("purge").map(String::as_str),
+        Some("1") | Some("true")
+    );
+    if purge {
+        return match delete_token(state.db, id).await {
+            Ok(_) => {
+                let _ = append_audit(
+                    state.db,
+                    &NewAudit {
+                        actor_type: "user",
+                        actor_id: access.user_id(),
+                        user_id: Some(&token.user_id),
+                        key_id: None,
+                        provider_id: None,
+                        request_id: None,
+                        action: "token.delete",
+                        target_type: "token",
+                        target_id: Some(id),
+                        ip: state.ip,
+                        details: json!({"name": token.name, "kind": token.kind}),
+                        now_ms: state.now_ms,
+                    },
+                )
+                .await;
+                json_response(200, json!({"ok": true, "deleted": true}))
+            }
+            Err(err) => error(500, err.to_string()),
+        };
     }
     match revoke_token(state.db, id).await {
         Ok(_) => {
