@@ -421,6 +421,7 @@ pub async fn catalog(state: &AdminState<'_>, access: &Access) -> Response {
                     "hidden": model.hidden || state_row.hidden,
                     "deleted": false,
                     "custom": true,
+                    "routable": true,
                     "base_url": provider.base_url,
                 }));
             }
@@ -436,7 +437,9 @@ pub async fn catalog(state: &AdminState<'_>, access: &Access) -> Response {
     {
         for row in rows {
             let id = row.get("model").and_then(Value::as_str).unwrap_or("");
-            if id.is_empty() || seen.contains(&id.to_owned()) {
+            // A configured alias appears twice on purpose: once as its provider
+            // mapping and once as the catalog entry the playground lists.
+            if id.is_empty() {
                 continue;
             }
             let state_row = snapshot.model_state.get(id).copied().unwrap_or_default();
@@ -450,6 +453,20 @@ pub async fn catalog(state: &AdminState<'_>, access: &Access) -> Response {
                 "hidden": state_row.hidden,
                 "deleted": false,
                 "custom": false,
+                // Catalog presence is not routability: only a configured key
+                // mapping (exact alias or a trailing /* wildcard) can serve it.
+                "routable": snapshot.providers.iter().any(|provider| {
+                    provider.enabled
+                        && snapshot.keys.iter().any(|key| {
+                            key.provider_id == provider.id
+                                && visible(access, key)
+                                && key.models.iter().any(|mapping| {
+                                    mapping.alias == id
+                                        || (mapping.alias.ends_with("/*")
+                                            && id.starts_with(&mapping.alias[..mapping.alias.len() - 1]))
+                                })
+                        })
+                }),
             }));
         }
     }

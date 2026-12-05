@@ -61,6 +61,7 @@ export interface ModelInfo {
   publisher?: string;
   hidden?: boolean;
   custom?: boolean;
+  routable?: boolean;
   base_url?: string;
 }
 
