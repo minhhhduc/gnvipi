@@ -91,16 +91,75 @@ impl Mailer for ResendMailer {
     }
 }
 
+/// Relay hosted on Cloudflare (`mail-worker/`): POST /send with a bearer
+/// token, which speaks SMTP to a provider the Worker cannot reach on its own.
+/// It carries its own sender, so `GNVIPI_MAIL_FROM` is unused here.
+pub struct RelayMailer {
+    pub url: String,
+    pub token: String,
+}
+
+#[async_trait::async_trait(?Send)]
+impl Mailer for RelayMailer {
+    async fn send_code(&self, to: &str, code: &str) -> Result<(), String> {
+        if self.url.is_empty() || self.token.is_empty() {
+            return Err("mail transport is not configured".to_owned());
+        }
+        let body = serde_json::json!({
+            "to": to,
+            "subject": REVEAL_SUBJECT,
+            "text": reveal_text(code),
+        });
+        let mut init = RequestInit::new();
+        init.with_method(Method::Post)
+            .with_body(Some(worker::wasm_bindgen::JsValue::from_str(
+                &body.to_string(),
+            )));
+        let mut request = Request::new_with_init(&self.url, &init).map_err(|e| e.to_string())?;
+        request
+            .headers_mut()
+            .map_err(|e| e.to_string())?
+            .set("authorization", &format!("Bearer {}", self.token))
+            .map_err(|e| e.to_string())?;
+        request
+            .headers_mut()
+            .map_err(|e| e.to_string())?
+            .set("content-type", "application/json")
+            .map_err(|e| e.to_string())?;
+        let mut response = Fetch::Request(request)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let status = response.status_code();
+        if (200..300).contains(&status) {
+            return Ok(());
+        }
+        let detail = response.text().await.unwrap_or_default();
+        Err(format!("mail relay answered {status}: {detail}"))
+    }
+}
+
 /// Picks the transport for this invocation: a configured Resend key first,
-/// otherwise the `MAIL` Email Service binding. `from` is `GNVIPI_MAIL_FROM`.
-pub fn transport(env: &Env, from: String) -> Box<dyn Mailer> {
-    let api_key = env
-        .var("RESEND_API_KEY")
+/// then the relay endpoint, otherwise the `MAIL` Email Service binding.
+/// `from` is `GNVIPI_MAIL_FROM`.
+fn env_value(env: &Env, name: &str) -> Option<String> {
+    env.var(name)
         .map(|value| value.to_string())
-        .or_else(|_| env.secret("RESEND_API_KEY").map(|value| value.to_string()))
-        .unwrap_or_default();
+        .ok()
+        .or_else(|| env.secret(name).ok().map(|secret| secret.to_string()))
+}
+
+pub fn transport(env: &Env, from: String) -> Box<dyn Mailer> {
+    let api_key = env_value(env, "RESEND_API_KEY").unwrap_or_default();
     if !api_key.is_empty() {
         return Box::new(ResendMailer { api_key, from });
+    }
+    let relay_url = env_value(env, "GNVIPI_MAIL_WORKER_URL");
+    let relay_token = env_value(env, "GNVIPI_MAIL_WORKER_TOKEN");
+    if let (Some(url), Some(token)) = (relay_url, relay_token) {
+        if !url.is_empty() && !token.is_empty() {
+            return Box::new(RelayMailer { url, token });
+        }
     }
     match env.send_email("MAIL") {
         Ok(binding) => Box::new(CloudflareMailer { binding, from }),

@@ -32,6 +32,7 @@ Console in `web/admin`. The Go implementation is archived at
 | `crates/stream` | SSE reader/writer |
 | `migrations-d1/` | D1 migrations |
 | `web/admin/` | Admin Console (unchanged) |
+| `mail-worker/` | Cloudflare-hosted SMTP relay that sends the reveal codes |
 
 ## Build and verify
 

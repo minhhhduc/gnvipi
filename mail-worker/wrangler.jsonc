@@ -1,0 +1,14 @@
+{
+	"name": "gnvipi-mail",
+	"main": "src/index.js",
+	"compatibility_date": "2026-12-03",
+	"observability": {
+		"enabled": true
+	},
+	"routes": [
+		{
+			"pattern": "mail.gnvipi.20053242.xyz",
+			"custom_domain": true
+		}
+	]
+}
