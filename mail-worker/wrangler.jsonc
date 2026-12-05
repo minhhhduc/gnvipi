@@ -5,10 +5,5 @@
 	"observability": {
 		"enabled": true
 	},
-	"routes": [
-		{
-			"pattern": "mail.gnvipi.20053242.xyz",
-			"custom_domain": true
-		}
-	]
+	"workers_dev": false
 }
