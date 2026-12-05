@@ -205,8 +205,20 @@ export function ModelsView({ user }: { user: AdminUser }) {
               : `Rescan complete: ${rescanSummary(rescanResult!)} · ${new Date(rescanResult!.scanned_at).toLocaleString()}`}
           </div>
         )}
+        {nvidiaModels.length > 0 && !nvidiaModels.some((model) => model.routable) && (
+          <div class="mb-3 rounded-lg border border-line bg-panel2 px-3 py-2 text-xs text-dim" role="status">
+            The catalog lists these models, but no provider key serves them yet — add a provider on{" "}
+            <button type="button" class="text-accent underline-offset-2 hover:underline" onClick={() => setNvidiaOpen(false)}>
+              All providers
+            </button>{" "}
+            to make them callable.
+          </div>
+        )}
         <Card>
-          <CardHead title="Models" sub={`${nvidiaModels.length} available`} />
+          <CardHead
+            title="Models"
+            sub={`${nvidiaModels.length} in catalog · ${nvidiaModels.filter((model) => model.routable).length} callable`}
+          />
           {nvidiaLoading ? (
             <Empty title="Loading…" body="Reading the NVIDIA catalog." />
           ) : nvidiaModels.length === 0 ? (
@@ -225,9 +237,18 @@ export function ModelsView({ user }: { user: AdminUser }) {
                       </button>
                     </td>
                     <td class="muted">{model.publisher || "—"}</td>
-                    <td class="muted">{model.hidden ? "hidden" : "available"}</td>
+                    <td class="muted">
+                      {model.hidden ? "hidden" : model.routable ? "available" : "catalog only"}
+                    </td>
                     <td class="whitespace-nowrap text-right">
-                      <button class="btn btn-sm" onClick={() => setCallModel(model.id)}>Call</button>
+                      <button
+                        class="btn btn-sm"
+                        disabled={!model.routable}
+                        title={model.routable ? undefined : "No provider serves this model yet"}
+                        onClick={() => setCallModel(model.id)}
+                      >
+                        Call
+                      </button>
                     </td>
                   </tr>
                 ))}
