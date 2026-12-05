@@ -52,8 +52,10 @@ wrangler d1 migrations apply gnvipi --remote
   protocols; streaming translated per SSE frame.
 - `GET /v1/models` — D1 catalog for the calling account.
 - `GET /healthz` — liveness.
-- Hourly cron (`17 * * * *`) — retention: expired sessions, login attempts >30d,
-  audit >180d, revoked tokens >30d (deleted automatically).
+- Cron `*/10 * * * *` — retention, mirroring the Go gateway: expired, idle (>12h)
+  and revoked sessions; login attempts >30d; audit >30d (`GNVIPI_AUDIT_RETENTION_DAYS`,
+  1–36500) with a rolling cap of `GNVIPI_AUDIT_MAX_ROWS` (default 5000) that never
+  evicts rows younger than 7 days, 500 rows per pass; revoked tokens >30d.
 - Asset responses: shell `no-cache` + ETag (304), bundles `immutable` with a
   `?v=<hash>` URL; a deploy changes the hash.
 - `mail-worker/` — standalone Worker (`POST /send`) that relays reveal codes over SMTP; deploy with `wrangler deploy --config mail-worker/wrangler.jsonc`; the gateway reaches it over the `MAIL_RELAY` service binding, so it needs no route
