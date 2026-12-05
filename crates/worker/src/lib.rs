@@ -158,6 +158,27 @@ pub async fn main(request: Request, env: Env, _ctx: Context) -> Result<Response>
     route(request, &env).await
 }
 
+/// Hourly retention pass: expired sessions, stale login attempts, old audit
+/// rows and revoked tokens. D1 has no scheduled SQL of its own.
+#[event(scheduled)]
+pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+    let Ok(database) = env.d1("DB") else {
+        return;
+    };
+    let db = D1Db::new(database);
+    const DAY: i64 = 86_400_000;
+    let now = worker::Date::now().as_millis() as i64;
+    let cutoff = |days: i64| gnvipi_store::iso_from_ms(now - days * DAY);
+    let _ = gnvipi_store::prune(
+        &db,
+        &gnvipi_store::iso_from_ms(now),
+        &cutoff(30),
+        &cutoff(180),
+        &cutoff(30),
+    )
+    .await;
+}
+
 async fn route(request: Request, env: &Env) -> Result<Response> {
     if request.method() == Method::Get && request.path() == "/healthz" {
         return Response::from_json(&json!({"ok": true}));

@@ -5,6 +5,9 @@
 	"observability": {
 		"enabled": true
 	},
+	"triggers": {
+		"crons": ["17 * * * *"]
+	},
 	"vars": {
 		"GNVIPI_ADMIN_ORIGIN": "https://test.gnvipi.20053242.xyz",
 		"GNVIPI_MAIL_FROM": "gnvipi <noreply@20053242.xyz>"

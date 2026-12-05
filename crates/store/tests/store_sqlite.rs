@@ -4,7 +4,7 @@ use gnvipi_security::keyring::Keyring;
 use gnvipi_store::Database;
 use gnvipi_store::{
     config_version, delete_model, delete_provider, set_model_hidden, set_routing_prefs,
-    set_setting, snapshot as read_snapshot, upsert_key, upsert_model, upsert_provider, KeyRecord,
+    prune, set_setting, snapshot as read_snapshot, upsert_key, upsert_model, upsert_provider, KeyRecord,
     ModelRecord, ProviderRecord, RoutingPrefs, SqlValue, SqliteDb,
 };
 use serde_json::json;
@@ -383,4 +383,52 @@ async fn stats_ring_keeps_the_newest_two_hundred() {
     assert_eq!(rows.len(), 200);
     assert_eq!(rows.first().unwrap().ts_ms, 50_000);
     assert_eq!(rows.last().unwrap().ts_ms, 249_000);
+}
+
+#[tokio::test]
+async fn prune_drops_stale_rows_and_keeps_current_ones() {
+    let db = db().await;
+    let execute = |sql: &'static str| {
+        let db = &db;
+        async move { db.execute(sql, &[]).await.expect("insert") }
+    };
+    execute(
+        "INSERT INTO login_attempts (ts, username, success) VALUES
+           ('2020-01-01T00:00:00.000Z', 'old', 0),
+           ('2030-01-01T00:00:00.000Z', 'new', 0)",
+    )
+    .await;
+    execute(
+        "INSERT INTO audit_log (ts, actor_type, action, target_type) VALUES
+           ('2020-01-01T00:00:00.000Z', 'system', 'old.event', 'token'),
+           ('2030-01-01T00:00:00.000Z', 'system', 'new.event', 'token')",
+    )
+    .await;
+    execute(
+        "INSERT INTO api_tokens (id, user_id, kind, name, token_prefix, token_hash, revoked_at) VALUES
+           ('tok-old', '9f1c9a3e-0000-4000-8000-000000000001', 'gateway', 'old', 'gw_old', hex(zeroblob(32)), '2020-01-01T00:00:00.000Z'),
+           ('tok-new', '9f1c9a3e-0000-4000-8000-000000000001', 'gateway', 'new', 'gw_new', hex(zeroblob(31)) || 'ff', '2030-01-01T00:00:00.000Z')",
+    )
+    .await;
+
+    let report = prune(
+        &db,
+        "2025-01-01T00:00:00.000Z",
+        "2025-01-01T00:00:00.000Z",
+        "2025-01-01T00:00:00.000Z",
+        "2025-01-01T00:00:00.000Z",
+    )
+    .await
+    .expect("prune");
+
+    assert_eq!(report.login_attempts, 1);
+    assert_eq!(report.audit_log, 1);
+    assert_eq!(report.revoked_tokens, 1);
+    for (table, expected) in [("login_attempts", 1), ("audit_log", 1), ("api_tokens", 1)] {
+        let rows = db
+            .query(&format!("SELECT count(*) AS n FROM {table}"), &[])
+            .await
+            .expect("count");
+        assert_eq!(rows[0].get("n").and_then(|v| v.as_i64()), Some(expected), "{table}");
+    }
 }

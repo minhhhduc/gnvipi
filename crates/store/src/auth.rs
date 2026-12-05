@@ -480,6 +480,15 @@ pub async fn token_by_id(db: &dyn Database, id: &str) -> Result<Option<TokenReco
     Ok(rows.first().map(token_from_row))
 }
 
+/// Removes a token row outright. Revoking keeps the row for the audit trail;
+/// deleting is for operators clearing a token they no longer want stored.
+pub async fn delete_token(db: &dyn Database, id: &str) -> Result<bool, DbError> {
+    Ok(db
+        .execute("DELETE FROM api_tokens WHERE id = ?1", &[id.into()])
+        .await?
+        > 0)
+}
+
 pub async fn revoke_token(db: &dyn Database, id: &str) -> Result<bool, DbError> {
     Ok(db
         .execute(
