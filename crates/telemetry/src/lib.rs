@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 pub const MAX_EVENTS: usize = 200;
 /// Requests per frame served by `?frames=N`.
 pub const FRAME_SIZE: usize = 20;
+/// Minutes the dashboard series covers, zero-filled (Go: `Series(60)`).
+pub const SERIES_MINUTES: i64 = 60;
 
 /// Heuristic token estimate used when an upstream omits usage: four characters
 /// per token, and any non-empty text costs at least one token.
@@ -68,6 +70,7 @@ struct ModelAgg {
     ttfb_last: u64,
     ttfb_min: u64,
     ttfb_max: u64,
+    series: BTreeMap<i64, MinuteAgg>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -123,6 +126,22 @@ impl Stats {
         };
         model.ttfb_max = model.ttfb_max.max(event.ttfb_ms);
 
+        let model_minute = self
+            .models
+            .get_mut(&event.model)
+            .expect("model just inserted")
+            .series
+            .entry(minute)
+            .or_default();
+        model_minute.requests += 1;
+        model_minute.input_tokens += event.input_tokens;
+        model_minute.output_tokens += event.output_tokens;
+        model_minute.ttfb_sum += event.ttfb_ms;
+        model_minute.ttfb_count += 1;
+        if event.error.is_some() {
+            model_minute.errors += 1;
+        }
+
         let minute_agg = self.series.entry(minute).or_default();
         minute_agg.requests += 1;
         minute_agg.input_tokens += event.input_tokens;
@@ -159,13 +178,21 @@ impl Stats {
         )
     }
 
-    pub fn events(&self) -> Vec<Value> {
-        self.events.iter().map(RequestEvent::to_json).collect()
+    /// Newest first, like the Go dashboard (`Events(200)`).
+    pub fn events(&self, limit: usize) -> Vec<Value> {
+        self.events
+            .iter()
+            .rev()
+            .take(limit)
+            .map(RequestEvent::to_json)
+            .collect()
     }
 
     pub fn models(&self) -> Vec<Value> {
-        self.models
-            .iter()
+        let mut rows: Vec<(&String, &ModelAgg)> = self.models.iter().collect();
+        rows.sort_by(|a, b| b.1.requests.cmp(&a.1.requests).then_with(|| a.0.cmp(b.0)));
+        rows
+            .into_iter()
             .map(|(name, agg)| {
                 json!({
                     "model": name,
@@ -187,33 +214,51 @@ impl Stats {
             .collect()
     }
 
-    pub fn series(&self) -> Vec<Value> {
-        self.series
-            .iter()
-            .map(|(minute, agg)| {
-                json!({
-                    "minute": gnvipi_store::iso_from_ms(*minute),
-                    "requests": agg.requests,
-                    "errors": agg.errors,
-                    "input_tokens": agg.input_tokens,
-                    "output_tokens": agg.output_tokens,
-                    "ttfb_avg_ms": agg.ttfb_sum.checked_div(agg.ttfb_count).unwrap_or(0),
-                })
-            })
-            .collect()
+    /// Last `minutes` minutes, zero-filled and oldest first, anchored at
+    /// `now_ms` — the Go dashboard's `fillSeries`.
+    pub fn series(&self, minutes: i64, now_ms: i64) -> Vec<Value> {
+        fill_series(&self.series, minutes, now_ms)
+    }
+
+    /// The same window per model. Only models with traffic appear.
+    pub fn model_series(&self, minutes: i64, now_ms: i64) -> Value {
+        let mut out = serde_json::Map::new();
+        for (model, agg) in &self.models {
+            out.insert(model.clone(), Value::Array(fill_series(&agg.series, minutes, now_ms)));
+        }
+        Value::Object(out)
     }
 
     /// Full dashboard payload.
-    pub fn to_json(&self) -> Value {
+    pub fn to_json(&self, now_ms: i64) -> Value {
         json!({
             "models": self.models(),
-            "series": self.series(),
-            "series_by_model": {},
-            "events": self.events(),
+            "series": self.series(SERIES_MINUTES, now_ms),
+            "series_by_model": self.model_series(SERIES_MINUTES, now_ms),
+            "events": self.events(MAX_EVENTS),
             "started_at": gnvipi_store::iso_from_ms(self.started_ms),
             "total_frames": self.total_frames(),
         })
     }
+}
+
+fn fill_series(series: &BTreeMap<i64, MinuteAgg>, minutes: i64, now_ms: i64) -> Vec<Value> {
+    let minutes = minutes.clamp(1, SERIES_MINUTES);
+    let now = now_ms.div_euclid(60_000) * 60_000;
+    (0..minutes)
+        .map(|index| {
+            let minute = now - (minutes - 1 - index) * 60_000;
+            let agg = series.get(&minute).cloned().unwrap_or_default();
+            json!({
+                "minute": gnvipi_store::iso_from_ms(minute),
+                "requests": agg.requests,
+                "errors": agg.errors,
+                "input_tokens": agg.input_tokens,
+                "output_tokens": agg.output_tokens,
+                "ttfb_avg_ms": agg.ttfb_sum.checked_div(agg.ttfb_count).unwrap_or(0),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -263,10 +308,13 @@ mod tests {
         assert_eq!(a["ttfb_max_ms"], 30);
         assert_eq!(a["first_ok"], "1970-01-01T00:01:00.000Z");
 
-        let series = stats.series();
-        assert_eq!(series.len(), 1);
-        assert_eq!(series[0]["requests"], 3);
-        assert_eq!(series[0]["errors"], 1);
+        // Anchored at the last event's minute, the window is 60 buckets wide.
+        let series = stats.series(SERIES_MINUTES, 61_500);
+        assert_eq!(series.len(), SERIES_MINUTES as usize);
+        assert_eq!(series[59]["requests"], 3);
+        assert_eq!(series[59]["errors"], 1);
+        assert_eq!(series[0]["requests"], 0, "quiet minutes are zero-filled");
+        assert_eq!(series[59]["minute"], "1970-01-01T00:01:00.000Z");
     }
 
     #[test]
@@ -275,13 +323,15 @@ mod tests {
         for index in 0..250 {
             stats.record(event("a", index as i64 * 1_000, 1, 1, None));
         }
-        assert_eq!(stats.events().len(), MAX_EVENTS);
+        assert_eq!(stats.events(MAX_EVENTS).len(), MAX_EVENTS);
         assert_eq!(stats.total_frames(), 10);
         assert_eq!(stats.frame(0).unwrap().len(), FRAME_SIZE);
         assert_eq!(stats.frame(9).unwrap().len(), FRAME_SIZE);
         assert!(stats.frame(10).is_none());
-        // The oldest kept event is index 50.
-        assert_eq!(stats.events()[0]["time"], "1970-01-01T00:00:50.000Z");
+        // Newest first, like the Go dashboard; the oldest kept event is index 50.
+        let events = stats.events(MAX_EVENTS);
+        assert_eq!(events[0]["time"], "1970-01-01T00:04:09.000Z");
+        assert_eq!(events[MAX_EVENTS - 1]["time"], "1970-01-01T00:00:50.000Z");
     }
 
     #[test]
@@ -298,10 +348,17 @@ mod tests {
     fn dashboard_payload_carries_every_section() {
         let mut stats = Stats::new(1_700_000_000_000);
         stats.record(event("a", 1_700_000_001_000, 10, 2, None));
-        let payload = stats.to_json();
+        let payload = stats.to_json(1_700_000_001_000);
         assert_eq!(payload["started_at"], "2023-11-14T22:13:20.000Z");
         assert_eq!(payload["total_frames"], 1);
-        assert_eq!(payload["series_by_model"], json!({}));
         assert_eq!(payload["events"].as_array().unwrap().len(), 1);
+        let series = payload["series"].as_array().unwrap();
+        assert_eq!(series.len(), SERIES_MINUTES as usize);
+        assert_eq!(series.last().unwrap()["requests"], 1);
+        let by_model = payload["series_by_model"].as_object().unwrap();
+        let model = by_model["a"].as_array().unwrap();
+        assert_eq!(model.len(), SERIES_MINUTES as usize);
+        assert_eq!(model.last().unwrap()["requests"], 1);
+        assert!(by_model.get("missing").is_none());
     }
 }
