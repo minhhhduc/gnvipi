@@ -528,7 +528,20 @@ fn assets_are_embedded() {
 
 #[test]
 fn spa_shell_covers_console_routes_but_never_the_api_or_assets() {
-    for path in ["/", "/login", "/models", "/audit/", "/tokens"] {
+    for path in [
+        "/",
+        "/login",
+        "/models",
+        "/audit/",
+        "/tokens",
+        "/api",
+        "/usage",
+        "/playground",
+        "/docs",
+        "/config",
+        "/chromes",
+        "/users",
+    ] {
         assert!(spa_index_for(path), "{path} must serve the console shell");
     }
     for path in [
