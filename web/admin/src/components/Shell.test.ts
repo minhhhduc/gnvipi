@@ -1,4 +1,5 @@
-import { toChildArray, type ComponentChildren, type VNode } from "preact";
+import { h } from "preact";
+import render from "preact-render-to-string";
 import { describe, expect, it, vi } from "vitest";
 import { Shell } from "./Shell";
 
@@ -8,16 +9,6 @@ vi.mock("../lib/context", () => ({
 }));
 
 type TestRole = "root" | "superuser" | "admin" | "user";
-
-function textContent(value: ComponentChildren): string {
-  return toChildArray(value)
-    .map((child) => {
-      if (typeof child === "string" || typeof child === "number") return String(child);
-      if (!child || typeof child === "boolean") return "";
-      return textContent((child as VNode<{ children?: ComponentChildren }>).props.children);
-    })
-    .join(" ");
-}
 
 function renderShell(role: TestRole): string {
   const user = {
@@ -29,13 +20,8 @@ function renderShell(role: TestRole): string {
     status: "active" as const,
     must_change_password: false,
   };
-  const props = {
-    page: "stats" as const,
-    children: null,
-    user,
-    onLogout: vi.fn(),
-  } as Parameters<typeof Shell>[0] & { user: typeof user; onLogout: () => void };
-  return textContent(Shell(props));
+  const html = render(h(Shell, { page: "stats", user, onLogout: () => {}, children: null }));
+  return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 }
 
 describe("Shell role navigation", () => {

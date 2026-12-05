@@ -143,8 +143,8 @@ export function PageHeader({
   const { theme, toggle } = useContext(ThemeContext);
   return (
     <div class="mb-4 flex flex-wrap items-start gap-x-4 gap-y-2">
-      <div class="min-w-0 flex-1">
-        <h1 class="truncate text-[23px] font-bold tracking-[-0.03em]">{title}</h1>
+      <div class="min-w-[11rem] flex-1">
+        <h1 class="text-[20px] font-bold leading-tight tracking-[-0.03em] sm:truncate sm:text-[23px]">{title}</h1>
         <div class="mt-0.5 text-[13px] text-dim">{sub}</div>
       </div>
       <div class="flex flex-wrap items-center gap-2.5 md:ml-auto md:justify-end">
