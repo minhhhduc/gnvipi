@@ -8,6 +8,7 @@ description = "Admin JSON API, sessions, access control and embedded console ass
 [dependencies]
 gnvipi-security = { path = "../security" }
 gnvipi-store = { path = "../store" }
+gnvipi-telemetry = { path = "../telemetry" }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 getrandom = "0.2"

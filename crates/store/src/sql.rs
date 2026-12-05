@@ -96,7 +96,12 @@ pub trait Database {
 
 /// Applies the embedded schema (native tests and bootstrap only; D1 applies
 /// migrations through `wrangler d1 migrations apply`).
-pub const SCHEMA: &str = include_str!("../../../migrations-d1/0001_schema.sql");
+pub const SCHEMA: &str = concat!(
+    include_str!("../../../migrations-d1/0001_schema.sql"),
+    "
+",
+    include_str!("../../../migrations-d1/0002_stats.sql"),
+);
 
 pub(crate) fn text(row: &Row, column: &str) -> String {
     row.get(column)

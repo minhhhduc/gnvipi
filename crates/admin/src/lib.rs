@@ -186,7 +186,7 @@ async fn route(state: &AdminState<'_>, request: &Request, access: &Access) -> Op
         ("POST", "/admin/api/config/search") => {
             Some(config::set_search(state, access, request).await)
         }
-        ("GET", "/admin/api/stats") => Some(stats::stats(state, request)),
+        ("GET", "/admin/api/stats") => Some(stats::stats(state, request).await),
         ("GET", "/admin/api/chromes") => Some(chromes::status(state, access)),
         ("POST", "/admin/api/chromes") => Some(chromes::control(state, access)),
         _ => route_with_id(state, request, access, path).await,

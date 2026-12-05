@@ -67,6 +67,7 @@ pub async fn proxy(
     inbound: Protocol,
     config: Option<&GatewayConfig>,
 ) -> Result<Response> {
+    let started_ms = worker::Date::now().as_millis() as i64;
     let body = request.bytes().await?;
     if body.len() > MAX_BODY_BYTES {
         return error_response(inbound, 413, "request body is too large");
@@ -137,6 +138,15 @@ pub async fn proxy(
     if status >= 400 {
         let text = response.text().await.unwrap_or_default();
         let message = upstream_error_message(&text);
+        record_event(
+            db,
+            &ir.model,
+            None,
+            started_ms,
+            wants_stream,
+            Some(message.clone()),
+        )
+        .await;
         if wants_stream && inbound != upstream_protocol {
             let error = GwError {
                 status,
@@ -170,6 +180,10 @@ pub async fn proxy(
 
     let bytes = response.bytes().await?;
     if upstream_protocol == inbound {
+        let usage = serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|value| usage_of(inbound, &value));
+        record_event(db, &ir.model, usage, started_ms, false, None).await;
         let mut out = Response::from_bytes(bytes)?.with_status(status);
         if let Some(content_type) = content_type {
             out.headers_mut().set("content-type", &content_type)?;
@@ -180,8 +194,10 @@ pub async fn proxy(
         Ok(value) => value,
         Err(_) => return error_response(inbound, 502, "upstream body is not JSON"),
     };
+    let usage = usage_of(upstream_protocol, &source);
     match translate_response(upstream_protocol, inbound, &source) {
         Ok(translated) => {
+            record_event(db, &ir.model, usage, started_ms, false, None).await;
             let mut out =
                 Response::from_bytes(translated.to_string().into_bytes())?.with_status(status);
             out.headers_mut().set("content-type", "application/json")?;
@@ -235,6 +251,44 @@ fn merge_extra_body(payload: &mut Value, extra: &Value) {
             payload.entry(key.clone()).or_insert_with(|| value.clone());
         }
     }
+}
+
+fn usage_of(protocol: Protocol, body: &Value) -> Option<gnvipi_protocol::ir::Usage> {
+    let response = match protocol {
+        Protocol::OpenAIChat => openaichat::parse_response(body),
+        Protocol::AnthropicMessages => anthropic::parse_response(body),
+        Protocol::OpenAIResponses => responses::parse_response(body),
+    }
+    .ok()?;
+    Some(response.usage)
+}
+
+async fn record_event(
+    db: Option<&D1Db>,
+    model: &str,
+    usage: Option<gnvipi_protocol::ir::Usage>,
+    started_ms: i64,
+    streamed: bool,
+    error: Option<String>,
+) {
+    let Some(db) = db else { return };
+    let now = worker::Date::now().as_millis() as i64;
+    let usage = usage.unwrap_or_default();
+    let _ = gnvipi_store::record_stats(
+        db,
+        &gnvipi_store::StatsEvent {
+            ts_ms: now,
+            ts: gnvipi_store::iso_from_ms(now),
+            model: model.to_owned(),
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            ms: now.saturating_sub(started_ms),
+            ttfb_ms: now.saturating_sub(started_ms),
+            streamed,
+            error,
+        },
+    )
+    .await;
 }
 
 fn upstream_error_message(text: &str) -> String {

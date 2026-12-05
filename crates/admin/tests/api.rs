@@ -992,3 +992,44 @@ async fn stats_and_chromes_follow_the_documented_headless_shape() {
     );
     assert_eq!(fixture.call(control).await.status, 503);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn stats_frames_are_served_from_the_d1_ring() {
+    let fixture = fixture().await;
+    let (cookies, csrf) = superuser_auth(&fixture).await;
+    for index in 0..3i64 {
+        gnvipi_store::record_stats(
+            &fixture.db,
+            &gnvipi_store::StatsEvent {
+                ts_ms: NOW + index * 1_000,
+                ts: gnvipi_store::iso_from_ms(NOW + index * 1_000),
+                model: "m".into(),
+                input_tokens: 10,
+                output_tokens: 5,
+                ms: 100,
+                ttfb_ms: 20,
+                streamed: true,
+                error: None,
+            },
+        )
+        .await
+        .expect("stats");
+    }
+    let mut stats = request("GET", "/admin/api/stats");
+    stats.headers.insert("cookie".into(), cookies.clone());
+    let stats_body = body(&fixture.call(stats).await);
+    assert_eq!(stats_body["total_frames"], 1);
+    assert_eq!(stats_body["events"].as_array().unwrap().len(), 3);
+    assert_eq!(stats_body["models"][0]["requests"], 3);
+
+    let mut frame = request("GET", "/admin/api/stats?frames=0");
+    frame.headers.insert("cookie".into(), cookies.clone());
+    let response = fixture.call(frame).await;
+    assert_eq!(response.status, 200);
+    assert_eq!(body(&response)["events"].as_array().unwrap().len(), 3);
+
+    let mut past = request("GET", "/admin/api/stats?frames=1");
+    past.headers.insert("cookie".into(), cookies);
+    assert_eq!(fixture.call(past).await.status, 429);
+    let _ = csrf;
+}

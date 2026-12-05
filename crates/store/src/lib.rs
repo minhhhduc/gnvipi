@@ -10,6 +10,7 @@ mod model;
 mod ops;
 mod snapshot;
 mod sql;
+mod stats;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod sqlite;
@@ -34,3 +35,4 @@ pub use snapshot::Snapshot;
 pub use sql::{Database, DbError, Row, SqlValue, SCHEMA};
 #[cfg(not(target_arch = "wasm32"))]
 pub use sqlite::SqliteDb;
+pub use stats::{recent_stats, record_stats, StatsEvent, MAX_EVENTS as MAX_STATS_EVENTS};

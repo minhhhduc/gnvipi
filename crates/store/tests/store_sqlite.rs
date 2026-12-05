@@ -357,3 +357,30 @@ async fn rejects_invalid_writes_and_enforces_scope() {
         .is_err());
     let _ = SqlValue::Null;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn stats_ring_keeps_the_newest_two_hundred() {
+    let db = db().await;
+    for index in 0..250i64 {
+        gnvipi_store::record_stats(
+            &db,
+            &gnvipi_store::StatsEvent {
+                ts_ms: index * 1_000,
+                ts: gnvipi_store::iso_from_ms(index * 1_000),
+                model: "m".into(),
+                input_tokens: 1,
+                output_tokens: 2,
+                ms: 3,
+                ttfb_ms: 1,
+                streamed: index % 2 == 0,
+                error: None,
+            },
+        )
+        .await
+        .expect("record");
+    }
+    let rows = gnvipi_store::recent_stats(&db, 200).await.expect("recent");
+    assert_eq!(rows.len(), 200);
+    assert_eq!(rows.first().unwrap().ts_ms, 50_000);
+    assert_eq!(rows.last().unwrap().ts_ms, 249_000);
+}
