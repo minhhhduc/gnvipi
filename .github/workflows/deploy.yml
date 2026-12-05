@@ -3,38 +3,83 @@ name: Deploy
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, legacy/rust-gateway]
 
 permissions:
   contents: read
 
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
 jobs:
   deploy:
-    name: Deploy Worker
+    name: Deploy Workers
     runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' }}
+    timeout-minutes: 30
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/legacy/rust-gateway' }}
+    environment: production
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ADMIN_ORIGIN: https://test.gnvipi.20053242.xyz
     steps:
       - uses: actions/checkout@v4
+
+      # A skipped deploy still reports success, which is how the first cutover
+      # looked green while nothing shipped. Fail loudly instead.
+      - name: Require Cloudflare credentials
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must be repository secrets"
+            exit 1
+          fi
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - name: worker-build
-        run: cargo install worker-build --locked && (cd crates/worker && worker-build --release)
+
+      - name: Build the worker bundle
+        run: |
+          cargo install worker-build --locked
+          (cd crates/worker && worker-build --release)
+
       - name: Apply D1 migrations
-        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ env.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
           command: d1 migrations apply gnvipi --remote
-      - name: Deploy
-        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
+
+      - name: Deploy the gateway
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ env.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy
+
+      - name: Deploy the mail relay
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ env.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: mail-worker
+          command: deploy
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          health=$(curl -fsS "$ADMIN_ORIGIN/healthz")
+          echo "healthz: $health"
+          echo "$health" | grep -q '"ok":true'
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$ADMIN_ORIGIN/")
+          echo "console: $code"
+          test "$code" = "200"
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$ADMIN_ORIGIN/admin")
+          echo "/admin redirect: $code"
+          test "$code" = "303"
+          etag=$(curl -s -D - -o /dev/null "$ADMIN_ORIGIN/admin/app.js" | tr -d '\r' | awk 'tolower($1)=="etag:" {print $2}')
+          echo "bundle etag: $etag"
+          test -n "$etag"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "if-none-match: $etag" "$ADMIN_ORIGIN/admin/app.js")" = "304"
