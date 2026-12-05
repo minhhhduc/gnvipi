@@ -38,7 +38,7 @@ wrangler d1 migrations apply gnvipi --remote
 | `GNVIPI_ADMIN_TOKEN` | bootstrap-only admin token while `users` is empty |
 | `GNVIPI_ADMIN_PEPPER` | optional HMAC pepper for password hashes |
 | `GNVIPI_ADMIN_ORIGIN` | expected browser origin (`https://gw.example.com`) |
-| `RESEND_API_KEY` / `GNVIPI_MAIL_FROM` | token-reveal mail transport; without the key, the `MAIL` Email Service binding from `wrangler.jsonc` is used instead |
+| `RESEND_API_KEY` / `GNVIPI_MAIL_FROM` | token-reveal mail transport; without the key, the `MAIL` Email Service binding from `wrangler.jsonc` is used instead. The binding needs the sender domain onboarded, and a Workers Free account only delivers to verified destination addresses (`E_RECIPIENT_PLAN_RESTRICTED`); arbitrary recipients need Workers Paid |
 | `GNVIPI_NVIDIA_CATALOG_URL` | catalog source (default `https://build.nvidia.com/models.md`, the challenge-free markdown alternate) |
 | `GNVIPI_CAPTCHA_CHAMPION` | optional `cf_clearance`-style cookie sent when fetching the catalog; challenges still answer 503 |
 | `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` | optional Browser Rendering fallback for the catalog |

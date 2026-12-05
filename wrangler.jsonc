@@ -6,7 +6,8 @@
 		"enabled": true
 	},
 	"vars": {
-		"GNVIPI_ADMIN_ORIGIN": "https://test.gnvipi.20053242.xyz"
+		"GNVIPI_ADMIN_ORIGIN": "https://test.gnvipi.20053242.xyz",
+		"GNVIPI_MAIL_FROM": "gnvipi <noreply@20053242.xyz>"
 	},
 	"routes": [
 		{
@@ -23,6 +24,7 @@
 		{
 			"binding": "DB",
 			"database_name": "gnvipi",
+			"database_id": "aea3c1d5-a392-4116-988e-d1fdead7ff26",
 			"migrations_dir": "migrations-d1"
 		}
 	]
