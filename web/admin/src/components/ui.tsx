@@ -143,9 +143,9 @@ export function PageHeader({
   const { theme, toggle } = useContext(ThemeContext);
   return (
     <div class="mb-4 flex flex-wrap items-start gap-x-4 gap-y-2">
-      <div class="min-w-0 flex-1">
-        <h1 class="truncate text-[23px] font-bold tracking-[-0.03em]">{title}</h1>
-        <div class="mt-0.5 text-[13px] text-dim">{sub}</div>
+      <div class="min-w-[11rem] flex-1">
+        <h1 class="text-[1.25rem] font-bold leading-tight tracking-[-0.03em] sm:truncate sm:text-[1.4375rem]">{title}</h1>
+        <div class="mt-0.5 text-[0.8125rem] text-dim">{sub}</div>
       </div>
       <div class="flex flex-wrap items-center gap-2.5 md:ml-auto md:justify-end">
         {children}
@@ -172,7 +172,7 @@ export function Card({ children, class: cls = "" }: { children: ComponentChildre
 
 export function CardHead({ title, sub, children }: { title: string; sub?: string; children?: ComponentChildren }) {
   return (
-    <div class="flex flex-wrap items-center gap-2.5 border-b border-line px-[15px] py-[13px]">
+    <div class="flex flex-wrap items-center gap-2.5 border-b border-line px-[0.9375rem] py-[0.8125rem]">
       <h2 class="text-sm font-semibold tracking-[-0.01em]">{title}</h2>
       {sub && <span class="text-xs text-dim">{sub}</span>}
       {children && <div class="flex flex-wrap items-center gap-2 sm:ml-auto">{children}</div>}
@@ -193,8 +193,8 @@ export function BaseUrlLine({
   if (!url) return null;
   return (
     <div class="flex min-w-0 items-start gap-2">
-      <span class="shrink-0 text-[11px] text-dim">{label}</span>
-      <span class="mono min-w-0 flex-1 break-all text-[11px] leading-4 text-dim" title={url}>{url}</span>
+      <span class="shrink-0 text-[0.6875rem] text-dim">{label}</span>
+      <span class="mono min-w-0 flex-1 break-all text-[0.6875rem] leading-4 text-dim" title={url}>{url}</span>
       {onCopy && (
         <button class="btn btn-sm shrink-0" type="button" title="Copy base URL" aria-label={`Copy ${label.toLowerCase()}`} onClick={onCopy}>
           Copy
@@ -207,7 +207,7 @@ export function BaseUrlLine({
 export function Empty({ title, body }: { title: string; body: string }) {
   return (
     <div class="flex flex-col items-center justify-center gap-1 px-4 py-11 text-center text-dim">
-      <span class="text-[15px] font-semibold text-fg">{title}</span>
+      <span class="text-[0.9375rem] font-semibold text-fg">{title}</span>
       <span class="text-xs">{body}</span>
     </div>
   );
@@ -245,14 +245,14 @@ export function Dialog({
   return (
     <div class="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-6" onClick={dismissible ? onCancel : undefined}>
       <div
-        class="w-[420px] max-w-full rounded-xl border border-line bg-panel shadow-xl"
+        class="w-[26.25rem] max-w-full rounded-xl border border-line bg-panel shadow-xl"
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
       >
         <div class="border-b border-line px-4 py-3.5 font-bold">{title}</div>
-        <div class="px-4 py-3.5 text-[13px] text-dim">{children}</div>
+        <div class="px-4 py-3.5 text-[0.8125rem] text-dim">{children}</div>
         <div class="flex justify-end gap-2 border-t border-line px-4 py-2.5">
           {dismissible && (
             <button class="btn" onClick={onCancel} disabled={busy}>

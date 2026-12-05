@@ -64,7 +64,7 @@ export function ProviderTestResultBadge({
   return (
     <div class={`flex min-w-0 flex-wrap items-center gap-1.5 ${className}`}>
       <span class={`pill ${result.ok ? "pill-ok" : "pill-bad"}`}>{result.ok ? "OK" : "FAIL"}</span>
-      <span class={`min-w-0 max-w-full break-words text-[11px] ${result.ok ? "text-dim" : "text-bad"}`}>
+      <span class={`min-w-0 max-w-full break-words text-[0.6875rem] ${result.ok ? "text-dim" : "text-bad"}`}>
         last test in this session · {formatProviderTestResult(result)}
       </span>
     </div>
@@ -273,28 +273,28 @@ export function ProviderEditor({
     }
   };
 
-  const fieldError = (key: string) => errors[key] && <div class="mt-1 text-[11px] text-bad">{errors[key]}</div>;
+  const fieldError = (key: string) => errors[key] && <div class="mt-1 text-[0.6875rem] text-bad">{errors[key]}</div>;
 
   return (
     <>
       <div class="fixed inset-0 z-30 bg-black/45" onClick={close} />
       <aside
-        class="fixed inset-y-0 right-0 z-30 flex w-[560px] max-w-[92vw] flex-col border-l border-line bg-panel shadow-xl"
+        class="fixed inset-y-0 right-0 z-30 flex w-[35rem] max-w-[92vw] flex-col border-l border-line bg-panel shadow-xl"
         role="dialog"
         aria-modal="true"
         aria-label={isEdit ? `Edit provider ${provider?.id}` : "Add provider"}
       >
-        <div class="flex items-center gap-2.5 border-b border-line px-[18px] py-[15px]">
-          <b class="text-[15px]">{isEdit ? `Edit provider · ${provider?.id}` : "Add provider"}</b>
+        <div class="flex items-center gap-2.5 border-b border-line px-[1.125rem] py-[0.9375rem]">
+          <b class="text-[0.9375rem]">{isEdit ? `Edit provider · ${provider?.id}` : "Add provider"}</b>
           {dirty && <span class="pill pill-mute ml-auto">unsaved changes</span>}
           <button class="btn btn-sm ml-auto" onClick={close} aria-label="Close">
             <IconX />
           </button>
         </div>
 
-        {formError && <div class="border-b border-bad bg-bad-soft px-[18px] py-2 text-xs text-bad">{formError}</div>}
+        {formError && <div class="border-b border-bad bg-bad-soft px-[1.125rem] py-2 text-xs text-bad">{formError}</div>}
 
-        <div class="flex-1 overflow-auto px-[18px] py-4">
+        <div class="flex-1 overflow-auto px-[1.125rem] py-4">
           <Section title="Provider">
             <Field label="Name">
               <input class="input" value={f.name} onInput={(e) => patch({ name: (e.target as HTMLInputElement).value })} />
@@ -394,7 +394,7 @@ export function ProviderEditor({
           </>)}
         </div>
 
-        <div class="flex flex-wrap items-center gap-2 border-t border-line bg-panel2 px-[18px] py-3">
+        <div class="flex flex-wrap items-center gap-2 border-t border-line bg-panel2 px-[1.125rem] py-3">
           {test && <ProviderTestResultBadge result={test} className="w-full" />}
           <span class="ml-auto" />
           <button class="btn" onClick={runTest} disabled={testing || saving}>

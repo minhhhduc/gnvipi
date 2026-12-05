@@ -172,7 +172,7 @@ export function TokensView({ user }: { user: AdminUser }) {
                   ))}
                 </select>
               </label>
-              {pickerNote && <span class="text-[11px] text-dim">{pickerNote}</span>}
+              {pickerNote && <span class="text-[0.6875rem] text-dim">{pickerNote}</span>}
             </>
           )}
           <label class="flex items-center gap-1.5 text-xs text-dim">
@@ -189,7 +189,8 @@ export function TokensView({ user }: { user: AdminUser }) {
         ) : tokens.length === 0 ? (
           <Empty title="No tokens" body="Create a token with New token. The plaintext is shown once." />
         ) : (
-          <table class="table">
+          <div class="overflow-x-auto">
+            <table class="table min-w-[40rem]">
             <thead>
               <tr>
                 <th>Name</th>
@@ -208,7 +209,7 @@ export function TokensView({ user }: { user: AdminUser }) {
                   <tr key={token.id}>
                     <td>
                       <div class="font-semibold">{token.name}</div>
-                      <div class="text-[11px] text-dim">created {dateLabel(token.created_at)}</div>
+                      <div class="text-[0.6875rem] text-dim">created {dateLabel(token.created_at)}</div>
                     </td>
                     <td><span class="chip">{token.kind}</span></td>
                     <td class="mono muted">{token.token_prefix}…</td>
@@ -241,7 +242,8 @@ export function TokensView({ user }: { user: AdminUser }) {
                 );
               })}
             </tbody>
-          </table>
+            </table>
+          </div>
         )}
         <Pager
           from={window.from}
@@ -400,7 +402,7 @@ function CreateTokenDialog({
             }}>
             {kinds.map((value) => <option key={value} value={value}>{value}</option>)}
           </select>
-          {targetRole === "user" && <span class="mt-1 block text-[11px] font-normal text-dim">User accounts hold gateway tokens only.</span>}
+          {targetRole === "user" && <span class="mt-1 block text-[0.6875rem] font-normal text-dim">User accounts hold gateway tokens only.</span>}
         </label>
         {kind === "admin" && (
           <label class="block text-xs font-semibold">
@@ -419,7 +421,7 @@ function CreateTokenDialog({
             <option value="default">{defaultExpiryLabel(kind)}</option>
             <option value="none" disabled={!noExpiryAllowed}>No expiry</option>
           </select>
-          <span class="mt-1 block text-[11px] font-normal text-dim">
+          <span class="mt-1 block text-[0.6875rem] font-normal text-dim">
             {noExpiryAllowed
               ? "The default expires one year from creation; no-expiry tokens never do."
               : "Admin tokens always expire; the default is 90 days from creation."}

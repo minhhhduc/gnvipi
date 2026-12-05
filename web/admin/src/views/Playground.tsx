@@ -267,7 +267,7 @@ export function PlaygroundView({ user }: { user: AdminUser }) {
       <div class="grid items-start gap-3 lg:grid-cols-[300px_minmax(0,1fr)]">
         <Card class="lg:sticky lg:top-3">
           <CardHead title="Settings" />
-          <div class="space-y-3 px-[15px] py-3">
+          <div class="space-y-3 px-[0.9375rem] py-3">
             {loadError ? (
               <p class="text-xs text-bad">Models unavailable: {loadError}</p>
             ) : modelsLoading ? (
@@ -295,18 +295,18 @@ export function PlaygroundView({ user }: { user: AdminUser }) {
                   </select>
                 </label>
                 {selected && (
-                  <p class="mono break-all text-[11px] text-dim">
+                  <p class="mono break-all text-[0.6875rem] text-dim">
                     {selected.upstream_model ? `${selected.provider} · ${selected.upstream_model}` : `${selected.provider} · shared mapping`}
                   </p>
                 )}
                 {union && (
-                  <p class="text-[11px] text-dim">Union of every account’s models; pick an account above to test as that account.</p>
+                  <p class="text-[0.6875rem] text-dim">Union of every account’s models; pick an account above to test as that account.</p>
                 )}
 
                 <label class="block text-xs font-semibold">
                   System prompt
                   <textarea
-                    class="input mt-1 min-h-[64px] resize-y text-[12px]"
+                    class="input mt-1 min-h-[4rem] resize-y text-[0.75rem]"
                     rows={3}
                     placeholder="Optional instructions sent before the conversation"
                     value={system}
@@ -317,7 +317,7 @@ export function PlaygroundView({ user }: { user: AdminUser }) {
                 <label class="block text-xs font-semibold">
                   <span class="flex items-center justify-between">
                     Temperature
-                    <span class="mono text-[11px] font-normal text-dim">{temperature.toFixed(1)}</span>
+                    <span class="mono text-[0.6875rem] font-normal text-dim">{temperature.toFixed(1)}</span>
                   </span>
                   <input
                     class="mt-2 w-full accent-[var(--accent)]"
@@ -347,7 +347,7 @@ export function PlaygroundView({ user }: { user: AdminUser }) {
           </div>
         </Card>
 
-        <Card class="flex min-h-[520px] flex-col">
+        <Card class="flex min-h-[32.5rem] flex-col">
           <CardHead title="Conversation" sub={`as ${asUser}`}>
             {hasReply && !streaming && (
               <>
@@ -364,23 +364,23 @@ export function PlaygroundView({ user }: { user: AdminUser }) {
 
           <div
             ref={transcript}
-            class="min-h-0 flex-1 overflow-auto px-[15px] py-4"
+            class="min-h-0 flex-1 overflow-auto px-[0.9375rem] py-4"
             aria-live="polite"
             aria-label="Conversation transcript"
           >
             {turns.length === 0 ? (
-              <div class="flex h-full min-h-[260px] flex-col items-center justify-center gap-1 text-center text-dim">
-                <span class="text-[15px] font-semibold text-fg">Send a message to start</span>
+              <div class="flex h-full min-h-[16.25rem] flex-col items-center justify-center gap-1 text-center text-dim">
+                <span class="text-[0.9375rem] font-semibold text-fg">Send a message to start</span>
                 <span class="max-w-[46ch] text-xs">
                   {model ? `Replies come from ${model}, resolved as ${asUser}.` : "Choose a model on the left first."}
                 </span>
               </div>
             ) : (
-              <ol class="mx-auto flex max-w-[760px] flex-col gap-3">
+              <ol class="mx-auto flex max-w-[47.5rem] flex-col gap-3">
                 {turns.map((turn, index) =>
                   turn.role === "user" ? (
                     <li key={index} class="flex justify-end">
-                      <div class="max-w-[85%] rounded-[10px] bg-panel2 px-3 py-2">
+                      <div class="max-w-[85%] rounded-[0.625rem] bg-panel2 px-3 py-2">
                         {turn.images && turn.images.length > 0 && (
                           <div class="mb-1.5 flex flex-wrap gap-1.5">
                             {turn.images.map((src, imageIndex) => (
@@ -388,30 +388,30 @@ export function PlaygroundView({ user }: { user: AdminUser }) {
                                 key={imageIndex}
                                 src={src}
                                 alt={`Attachment ${imageIndex + 1}`}
-                                class="h-24 w-24 rounded-[6px] border border-line object-cover"
+                                class="h-24 w-24 rounded-[0.375rem] border border-line object-cover"
                               />
                             ))}
                           </div>
                         )}
                         {turn.content && (
-                          <div class="whitespace-pre-wrap break-words text-[13px] leading-6">{turn.content}</div>
+                          <div class="whitespace-pre-wrap break-words text-[0.8125rem] leading-6">{turn.content}</div>
                         )}
                       </div>
                     </li>
                   ) : (
                     <li key={index} class="max-w-[92%]">
-                      <div class="mb-1 mono text-[10px] text-dim">{turn.upstream || selected?.upstream_model || "assistant"}</div>
-                      <div class="whitespace-pre-wrap break-words text-[13px] leading-6">
+                      <div class="mb-1 mono text-[0.625rem] text-dim">{turn.upstream || selected?.upstream_model || "assistant"}</div>
+                      <div class="whitespace-pre-wrap break-words text-[0.8125rem] leading-6">
                         {turn.content}
                         {streaming && index === turns.length - 1 && (
                           <span
-                            class="ml-0.5 inline-block h-4 w-[6px] translate-y-0.5 bg-accent motion-safe:animate-pulse"
+                            class="ml-0.5 inline-block h-4 w-[0.375rem] translate-y-0.5 bg-accent motion-safe:animate-pulse"
                             aria-hidden="true"
                           />
                         )}
                       </div>
                       {turn.totalMs !== undefined && !streaming && (
-                        <div class="mt-1 text-[10px] text-dim">
+                        <div class="mt-1 text-[0.625rem] text-dim">
                           {turn.firstTokenMs !== undefined ? `first token ${Math.round(turn.firstTokenMs)} ms · ` : ""}
                           {Math.round(turn.totalMs)} ms
                         </div>
@@ -423,9 +423,9 @@ export function PlaygroundView({ user }: { user: AdminUser }) {
             )}
           </div>
 
-          <div class="border-t border-line px-[15px] py-3">
+          <div class="border-t border-line px-[0.9375rem] py-3">
             {error && (
-              <div role="alert" class="mb-2 rounded-[8px] border border-bad bg-bad-soft px-3 py-2 text-xs text-bad">
+              <div role="alert" class="mb-2 rounded-[0.5rem] border border-bad bg-bad-soft px-3 py-2 text-xs text-bad">
                 {error}
               </div>
             )}
@@ -433,10 +433,10 @@ export function PlaygroundView({ user }: { user: AdminUser }) {
               <div class="mb-2 flex flex-wrap gap-2">
                 {images.map((src, imageIndex) => (
                   <div key={imageIndex} class="relative">
-                    <img src={src} alt={`Pending attachment ${imageIndex + 1}`} class="h-16 w-16 rounded-[6px] border border-line object-cover" />
+                    <img src={src} alt={`Pending attachment ${imageIndex + 1}`} class="h-16 w-16 rounded-[0.375rem] border border-line object-cover" />
                     <button
                       type="button"
-                      class="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full border border-line bg-panel text-[11px] text-dim"
+                      class="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full border border-line bg-panel text-[0.6875rem] text-dim"
                       aria-label={`Remove attachment ${imageIndex + 1}`}
                       onClick={() => setImages((current) => current.filter((_, index) => index !== imageIndex))}
                     >
@@ -449,7 +449,7 @@ export function PlaygroundView({ user }: { user: AdminUser }) {
             <label class="sr-only" for="playground-message">Message</label>
             <textarea
               id="playground-message"
-              class="input min-h-[72px] resize-y text-[13px]"
+              class="input min-h-[4.5rem] resize-y text-[0.8125rem]"
               rows={3}
               placeholder={model ? `Message ${model}` : "Select a model first"}
               value={input}
@@ -487,8 +487,8 @@ export function PlaygroundView({ user }: { user: AdminUser }) {
                   }}
                 />
               </label>
-              <span class="text-[11px] text-dim">Enter to send · Shift+Enter for a new line</span>
-              {streaming && <span class="ml-auto text-[11px] text-dim" role="status">Streaming…</span>}
+              <span class="text-[0.6875rem] text-dim">Enter to send · Shift+Enter for a new line</span>
+              {streaming && <span class="ml-auto text-[0.6875rem] text-dim" role="status">Streaming…</span>}
             </div>
           </div>
         </Card>

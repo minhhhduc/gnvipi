@@ -154,14 +154,14 @@ export function AuditView({ user }: { user: AdminUser }) {
                   <td class="muted whitespace-nowrap">{auditTime(entry.ts)}</td>
                   <td>
                     <span class="chip">{entry.actor_type}</span>{" "}
-                    <span class="mono text-[11px] text-dim" title={entry.actor_id ?? undefined}>{shortID(entry.actor_id)}</span>
+                    <span class="mono text-[0.6875rem] text-dim" title={entry.actor_id ?? undefined}>{shortID(entry.actor_id)}</span>
                   </td>
                   <td class="font-semibold mono">{entry.action}</td>
                   <td>
                     <span class="chip">{entry.target_type}</span>{" "}
-                    <span class="mono text-[11px] text-dim" title={entry.target_id ?? undefined}>{shortID(entry.target_id)}</span>
+                    <span class="mono text-[0.6875rem] text-dim" title={entry.target_id ?? undefined}>{shortID(entry.target_id)}</span>
                   </td>
-                  <td class="muted text-[11px]"><AuditContext entry={entry} /></td>
+                  <td class="muted text-[0.6875rem]"><AuditContext entry={entry} /></td>
                   <td><AuditDetails entry={entry} /></td>
                 </tr>
               ))}

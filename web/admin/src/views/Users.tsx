@@ -133,7 +133,7 @@ export function UsersView({ user }: { user: AdminUser }) {
                 <tr key={record.id}>
                   <td>
                     <div class="font-semibold">{record.display_name || record.username}</div>
-                    <div class="text-[11px] text-dim">@{record.username}{record.email ? ` · ${record.email}` : ""}</div>
+                    <div class="text-[0.6875rem] text-dim">@{record.username}{record.email ? ` · ${record.email}` : ""}</div>
                   </td>
                   <td>
                     <span class="chip capitalize">{record.role}</span>
@@ -343,7 +343,7 @@ function UserFormDialog({
             {ROLES.map((value) => <option key={value} value={value}>{value}</option>)}
           </select>
           {roleLocked && (
-            <span class="mt-1 block text-[11px] font-normal text-dim">
+            <span class="mt-1 block text-[0.6875rem] font-normal text-dim">
               {target?.role === "root" ? "The built-in root role is fixed." : "You cannot change your own role."}
             </span>
           )}
@@ -353,7 +353,7 @@ function UserFormDialog({
             Temporary password
             <input class="input mt-1" type="password" autoComplete="new-password" value={password} disabled={busy}
               onInput={(e) => setPassword((e.currentTarget as HTMLInputElement).value)} />
-            <span class="mt-1 block text-[11px] font-normal text-dim">12–128 characters. The user must change it at first sign-in.</span>
+            <span class="mt-1 block text-[0.6875rem] font-normal text-dim">12–128 characters. The user must change it at first sign-in.</span>
           </label>
         )}
         {error && <div role="alert" class="rounded-lg border border-bad bg-bad-soft px-3 py-2 text-xs text-bad">{error}</div>}

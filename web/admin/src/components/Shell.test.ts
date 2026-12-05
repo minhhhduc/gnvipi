@@ -1,4 +1,5 @@
-import { toChildArray, type ComponentChildren, type VNode } from "preact";
+import { h } from "preact";
+import render from "preact-render-to-string";
 import { describe, expect, it, vi } from "vitest";
 import { Shell } from "./Shell";
 
@@ -9,17 +10,7 @@ vi.mock("../lib/context", () => ({
 
 type TestRole = "root" | "superuser" | "admin" | "user";
 
-function textContent(value: ComponentChildren): string {
-  return toChildArray(value)
-    .map((child) => {
-      if (typeof child === "string" || typeof child === "number") return String(child);
-      if (!child || typeof child === "boolean") return "";
-      return textContent((child as VNode<{ children?: ComponentChildren }>).props.children);
-    })
-    .join(" ");
-}
-
-function renderShell(role: TestRole): string {
+function renderMarkup(role: TestRole): string {
   const user = {
     id: `${role}-id`,
     username: `${role}-name`,
@@ -29,13 +20,11 @@ function renderShell(role: TestRole): string {
     status: "active" as const,
     must_change_password: false,
   };
-  const props = {
-    page: "stats" as const,
-    children: null,
-    user,
-    onLogout: vi.fn(),
-  } as Parameters<typeof Shell>[0] & { user: typeof user; onLogout: () => void };
-  return textContent(Shell(props));
+  return render(h(Shell, { page: "stats", user, onLogout: () => {}, children: null }));
+}
+
+function renderShell(role: TestRole): string {
+  return renderMarkup(role).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 }
 
 describe("Shell role navigation", () => {
@@ -73,6 +62,24 @@ describe("Shell role navigation", () => {
     expect(text).toContain("admin");
     expect(text).toContain("Sign out");
   });
+});
+
+it("stacks navigation links instead of letting them flow inline", () => {
+  const anchors = renderMarkup("superuser").match(/<a [^>]*class="[^"]*"/g) ?? [];
+  const links = anchors.filter((anchor) => anchor.includes("whitespace-nowrap"));
+  expect(links.length).toBeGreaterThan(5);
+  for (const link of links) {
+    expect(link).toContain("block ");
+  }
+});
+
+it("keeps the navigation drawer off-canvas until the hamburger is pressed", () => {
+  const html = renderMarkup("superuser");
+  expect(html).toContain('aria-label="Open menu"');
+  expect(html).toContain('aria-expanded="false"');
+  expect(html).toContain('id="console-drawer"');
+  expect(html).toContain("-translate-x-full");
+  expect(html).toContain('aria-label="Close menu"');
 });
 
 it("keeps the logs together at the end of the nav", () => {

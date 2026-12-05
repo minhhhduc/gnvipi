@@ -22,14 +22,14 @@ function AuthFrame({
 }) {
   return (
     <main class="grid min-h-screen place-items-center px-5 py-10">
-      <div class="w-full max-w-[400px]">
+      <div class="w-full max-w-[25rem]">
         <div class="mb-5 flex items-center justify-center gap-2">
-          <span class="grid size-9 place-items-center rounded-[10px] bg-accent text-sm font-extrabold text-white">GN</span>
+          <span class="grid size-9 place-items-center rounded-[0.625rem] bg-accent text-sm font-extrabold text-white">GN</span>
           <b class="text-lg tracking-[-0.02em]">gnvipi</b>
         </div>
         <section class="card p-6" aria-labelledby="auth-title">
           <h1 id="auth-title" class="text-xl font-bold tracking-[-0.025em]">{title}</h1>
-          <p class="mt-1 text-[13px] text-dim">{sub}</p>
+          <p class="mt-1 text-[0.8125rem] text-dim">{sub}</p>
           {children}
         </section>
       </div>
@@ -189,7 +189,7 @@ export function PasswordChangeScreen({
             value={newPassword}
             onInput={(event) => setNewPassword((event.currentTarget as HTMLInputElement).value)}
           />
-          <p class="mt-1 text-[11px] text-dim">Use 12–128 characters. The server checks common passwords and account details.</p>
+          <p class="mt-1 text-[0.6875rem] text-dim">Use 12–128 characters. The server checks common passwords and account details.</p>
         </div>
         <div>
           <label for="confirm-password" class="mb-1 block text-xs font-semibold">Confirm new password</label>
