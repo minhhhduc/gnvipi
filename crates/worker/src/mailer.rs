@@ -1,7 +1,44 @@
-//! HTTP mail transport for the token-reveal OTP.
+//! Mail transport for the token-reveal OTP.
+//!
+//! Two transports, chosen by configuration: a Resend API key wins when it is
+//! set, otherwise the Cloudflare Email Service binding (`[[send_email]]` with
+//! name `MAIL`) is used, so an account without a third-party provider still
+//! sends codes. Neither being configured reports the error instead of
+//! pretending a message was sent.
 
 use gnvipi_admin::Mailer;
-use worker::{Fetch, Method, Request, RequestInit};
+use worker::email::{SendEmail, SendEmailBuilder};
+use worker::{Env, Fetch, Method, Request, RequestInit};
+
+const REVEAL_SUBJECT: &str = "gnvipi token reveal code";
+
+fn reveal_text(code: &str) -> String {
+    format!("Your verification code is {code}. It expires in five minutes.")
+}
+
+/// Cloudflare Email Service binding (`[[send_email]] name = "MAIL"`). The
+/// sender domain must be onboarded to Email Service; a Free-plan account only
+/// delivers to verified destination addresses.
+pub struct CloudflareMailer {
+    pub binding: SendEmail,
+    pub from: String,
+}
+
+#[async_trait::async_trait(?Send)]
+impl Mailer for CloudflareMailer {
+    async fn send_code(&self, to: &str, code: &str) -> Result<(), String> {
+        if self.from.is_empty() {
+            return Err("mail transport is not configured".to_owned());
+        }
+        let builder = SendEmailBuilder::new(&self.from, to, REVEAL_SUBJECT);
+        builder.set_text(&reveal_text(code));
+        self.binding
+            .send_with_builder(&builder)
+            .await
+            .map(|_| ())
+            .map_err(|error| format!("mail transport: {error:?}"))
+    }
+}
 
 /// Resend-compatible transport; empty configuration reports the error instead
 /// of pretending a message was sent.
@@ -19,8 +56,8 @@ impl Mailer for ResendMailer {
         let body = serde_json::json!({
             "from": self.from,
             "to": to,
-            "subject": "gnvipi token reveal code",
-            "text": format!("Your verification code is {code}. It expires in five minutes."),
+            "subject": REVEAL_SUBJECT,
+            "text": reveal_text(code),
         });
         let mut init = RequestInit::new();
         init.with_method(Method::Post)
@@ -51,5 +88,25 @@ impl Mailer for ResendMailer {
                 response.status_code()
             ))
         }
+    }
+}
+
+/// Picks the transport for this invocation: a configured Resend key first,
+/// otherwise the `MAIL` Email Service binding. `from` is `GNVIPI_MAIL_FROM`.
+pub fn transport(env: &Env, from: String) -> Box<dyn Mailer> {
+    let api_key = env
+        .var("RESEND_API_KEY")
+        .map(|value| value.to_string())
+        .or_else(|_| env.secret("RESEND_API_KEY").map(|value| value.to_string()))
+        .unwrap_or_default();
+    if !api_key.is_empty() {
+        return Box::new(ResendMailer { api_key, from });
+    }
+    match env.send_email("MAIL") {
+        Ok(binding) => Box::new(CloudflareMailer { binding, from }),
+        Err(_) => Box::new(ResendMailer {
+            api_key: String::new(),
+            from,
+        }),
     }
 }

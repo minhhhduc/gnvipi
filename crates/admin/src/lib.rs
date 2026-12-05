@@ -95,14 +95,12 @@ pub async fn handle(state: &AdminState<'_>, request: &Request) -> Response {
     if request.path == "/admin/api" || request.path == "/admin/api/" {
         return json(404, serde_json::json!({"error": "not found"}));
     }
-    // Deep links into the console (e.g. `/admin/login` after a 401) serve the
-    // SPA shell so the client router can take over; the access guard is the
-    // same one the JSON API and the embedded assets use.
+    // The console shell is static markup: it carries no account data, and the
+    // browser needs it before it can sign in. Deep links (`/models`, `/audit`)
+    // resolve to the same shell so the client router can take over; the JSON
+    // API keeps its own guard.
     if matches!(request.method.as_str(), "GET" | "HEAD") && spa_index_for(&request.path) {
-        if let Err(response) = auth::authorize(state, request).await {
-            return response;
-        }
-        let shell = assets::asset("/admin").expect("embedded console shell");
+        let shell = assets::asset("/").expect("embedded console shell");
         return Response::new(200, shell.bytes.to_vec())
             .header("Content-Type", shell.content_type)
             .header("Cache-Control", "no-store");
@@ -356,14 +354,27 @@ pub async fn session_user(
         .and_then(|access| access.user().cloned())
 }
 
-/// Whether `path` addresses the console shell rather than the JSON API or an
-/// embedded asset. Deep links and future client-side routes must resolve to
-/// the shell instead of a 404.
+/// Whether `path` addresses the console shell rather than the JSON API, an
+/// embedded asset or a gateway route. The console lives at the site root and
+/// uses clean paths; `/admin` itself is a redirect, handled by the caller.
 pub fn spa_index_for(path: &str) -> bool {
-    matches!(path, "/admin" | "/admin/")
-        || (path.starts_with("/admin/")
-            && !path.starts_with("/admin/api")
-            && assets::asset(path).is_none())
+    let path = if path.len() > 1 {
+        path.trim_end_matches('/')
+    } else {
+        path
+    };
+    matches!(
+        path,
+        "/" | "/login"
+            | "/stats"
+            | "/models"
+            | "/docs"
+            | "/config"
+            | "/chromes"
+            | "/tokens"
+            | "/users"
+            | "/audit"
+    )
 }
 
 /// Resolves the account a playground request acts for.

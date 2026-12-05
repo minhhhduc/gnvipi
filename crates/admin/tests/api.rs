@@ -521,29 +521,26 @@ async fn unauthenticated_requests_are_rejected() {
 
 #[test]
 fn assets_are_embedded() {
-    assert!(asset("/admin").is_some());
+    assert!(asset("/").is_some());
     assert!(asset("/admin/app.js").is_some());
+    assert!(asset("/admin").is_none());
 }
 
 #[test]
 fn spa_shell_covers_console_routes_but_never_the_api_or_assets() {
-    for path in [
-        "/admin",
-        "/admin/",
-        "/admin/login",
-        "/admin/models",
-        "/admin/audit/",
-    ] {
+    for path in ["/", "/login", "/models", "/audit/", "/tokens"] {
         assert!(spa_index_for(path), "{path} must serve the console shell");
     }
     for path in [
+        "/admin",
+        "/admin/",
         "/admin/api",
-        "/admin/api/",
         "/admin/api/users",
         "/admin/app.js",
         "/admin/app.css",
         "/adminx",
-        "/login",
+        "/v1/models",
+        "/healthz",
     ] {
         assert!(
             !spa_index_for(path),
@@ -579,17 +576,13 @@ fn playground_target_lets_only_a_superuser_address_another_account() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn spa_deep_links_share_the_console_access_guard() {
+async fn console_shell_is_public_and_covers_clean_paths() {
     let fixture = fixture().await;
-    let anonymous = fixture.call(request("GET", "/admin/login")).await;
-    assert_eq!(anonymous.status, 401);
-
-    let (cookies, csrf) = superuser_auth(&fixture).await;
-    let response = fixture
-        .call(authed(&cookies, &csrf, request("GET", "/admin/login")))
-        .await;
-    assert_eq!(response.status, 200);
-    let content_type = response
+    // The shell carries no account data and the browser needs it before it can
+    // sign in, so it is served without credentials.
+    let anonymous = fixture.call(request("GET", "/login")).await;
+    assert_eq!(anonymous.status, 200);
+    let content_type = anonymous
         .headers
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
@@ -597,7 +590,7 @@ async fn spa_deep_links_share_the_console_access_guard() {
         .unwrap_or("");
     assert_eq!(content_type, "text/html; charset=utf-8");
     assert_eq!(
-        response
+        anonymous
             .headers
             .iter()
             .filter(|(name, _)| name.eq_ignore_ascii_case("cache-control"))
@@ -605,14 +598,19 @@ async fn spa_deep_links_share_the_console_access_guard() {
             .collect::<Vec<_>>(),
         vec!["no-store"]
     );
-    let shell = String::from_utf8_lossy(&response.body).into_owned();
+    let shell = String::from_utf8_lossy(&anonymous.body).into_owned();
     assert!(shell.contains("/admin/app.js"), "served the console shell");
 
-    let deep = fixture
-        .call(authed(&cookies, &csrf, request("GET", "/admin/models")))
-        .await;
-    assert_eq!(deep.status, 200);
-    assert_eq!(deep.body, response.body);
+    for path in ["/", "/models", "/audit"] {
+        let page = fixture.call(request("GET", path)).await;
+        assert_eq!(page.status, 200, "{path}");
+        assert_eq!(page.body, anonymous.body, "{path} is the same shell");
+    }
+
+    // `/admin` moved to the root: the shell is not served under the old
+    // prefix, so a stale redirect cannot loop back to itself.
+    let legacy = fixture.call(request("GET", "/admin/models")).await;
+    assert_eq!(legacy.status, 404);
 }
 
 async fn superuser_auth(fixture: &Fixture) -> (String, String) {

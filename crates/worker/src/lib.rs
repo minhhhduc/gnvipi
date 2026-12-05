@@ -163,10 +163,10 @@ async fn route(request: Request, env: &Env) -> Result<Response> {
         return Response::from_json(&json!({"ok": true}));
     }
 
-    // The Admin Console has its own credential domain (sessions, admin tokens,
-    // CSRF) and never accepts gateway API keys.
+    // The console owns the site root and its clean paths; `/admin` keeps
+    // redirecting there so old bookmarks and the JSON API prefix still work.
     let path = request.path();
-    if path == "/admin" || path.starts_with("/admin/") {
+    if path == "/" || path.starts_with("/admin") || gnvipi_admin::spa_index_for(&path) {
         let method = request.method().to_string();
         return admin_glue::handle_admin(request, env, &method).await;
     }

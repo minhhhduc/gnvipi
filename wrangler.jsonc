@@ -5,6 +5,20 @@
 	"observability": {
 		"enabled": true
 	},
+	"vars": {
+		"GNVIPI_ADMIN_ORIGIN": "https://test.gnvipi.20053242.xyz"
+	},
+	"routes": [
+		{
+			"pattern": "test.gnvipi.20053242.xyz",
+			"custom_domain": true
+		}
+	],
+	"send_email": [
+		{
+			"name": "MAIL"
+		}
+	],
 	"d1_databases": [
 		{
 			"binding": "DB",

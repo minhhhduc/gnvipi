@@ -1,6 +1,7 @@
 //! Embedded Admin Console assets. Nothing is loaded from a third-party origin.
 
-/// One file served under `/admin`.
+/// One embedded console file. The shell lives at the site root; the hashed
+/// bundle keeps the `/admin/` prefix the console HTML references.
 pub struct Asset {
     pub path: &'static str,
     pub content_type: &'static str,
@@ -9,12 +10,7 @@ pub struct Asset {
 
 pub static ASSETS: &[Asset] = &[
     Asset {
-        path: "/admin",
-        content_type: "text/html; charset=utf-8",
-        bytes: include_bytes!("../../../web/admin/index.html"),
-    },
-    Asset {
-        path: "/admin/",
+        path: "/",
         content_type: "text/html; charset=utf-8",
         bytes: include_bytes!("../../../web/admin/index.html"),
     },
@@ -39,12 +35,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn serves_the_three_console_files_and_nothing_else() {
-        assert!(asset("/admin").is_some());
-        assert!(asset("/admin/").is_some());
+    fn serves_the_console_shell_and_bundle_only() {
+        assert!(asset("/").is_some());
         assert!(asset("/admin/app.css").is_some());
         assert!(asset("/admin/app.js").is_some());
-        assert!(asset("/admin/embed.go").is_none());
+        assert!(asset("/admin").is_none());
+        assert!(asset("/admin/").is_none());
         assert!(asset("/admin/app.js.map").is_none());
     }
 
@@ -53,7 +49,7 @@ mod tests {
         for asset in ASSETS {
             assert!(!asset.bytes.is_empty(), "{}", asset.path);
         }
-        let index = asset("/admin").unwrap();
+        let index = asset("/").unwrap();
         assert!(String::from_utf8_lossy(index.bytes).contains("/admin/app.js"));
     }
 }

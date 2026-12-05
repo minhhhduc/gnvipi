@@ -56,5 +56,6 @@ Secrets/vars: `GNVIPI_MASTER_KEY`, optional `GNVIPI_MASTER_KEY_VERSION` /
 `GNVIPI_API_KEYS` / `GNVIPI_PROVIDERS` for dev fallback. Details in
 `docs/rust.md`.
 
-The Admin Console is served at `/admin`; the JSON API lives under
+The Admin Console is served at `/` (clean paths such as `/models`, `/tokens`);
+`/admin` redirects there. The JSON API lives under
 `/admin/api/*`.

@@ -4,8 +4,7 @@
 use std::collections::BTreeMap;
 
 use gnvipi_admin::{
-    asset, authorize_assets, handle, AdminConfig, AdminState, Request as AdminRequest,
-    Response as AdminResponse,
+    asset, handle, AdminConfig, AdminState, Request as AdminRequest, Response as AdminResponse,
 };
 use gnvipi_security::keyring::{decode_master_key, Keyring};
 use serde_json::Value;
@@ -131,17 +130,17 @@ pub async fn handle_admin(
         }
     };
     let pepper = env_value(env, "GNVIPI_ADMIN_PEPPER").unwrap_or_default();
-    let mailer = super::mailer::ResendMailer {
-        api_key: env_value(env, "RESEND_API_KEY").unwrap_or_default(),
-        from: env_value(env, "GNVIPI_MAIL_FROM").unwrap_or_default(),
-    };
+    let mailer = super::mailer::transport(
+        env,
+        env_value(env, "GNVIPI_MAIL_FROM").unwrap_or_default(),
+    );
     let prober = super::prober::FetchProber;
     let state = AdminState {
         db: &database,
         keyring: &keyring,
         pepper: pepper.as_bytes(),
         config: &config,
-        mailer: &mailer,
+        mailer: mailer.as_ref(),
         prober: &prober,
         now_ms: worker::Date::now().as_millis() as i64,
         ip: ip.as_deref(),
@@ -152,13 +151,19 @@ pub async fn handle_admin(
         return response;
     }
 
+    // The console moved to the site root; keep old bookmarks working.
+    if matches!(method, "GET" | "HEAD") && matches!(path.as_str(), "/admin" | "/admin/") {
+        let headers = Headers::new();
+        headers.set("Location", "/")?;
+        headers.set("Cache-Control", "no-store")?;
+        return Ok(Response::empty()?
+            .with_status(303)
+            .with_headers(headers));
+    }
+
     if let Some(asset) = asset(&path) {
         if method != "GET" && method != "HEAD" {
             return Ok(Response::empty()?.with_status(405));
-        }
-        let admin_request = to_admin_request(&request, method, &path, Vec::new(), ip.clone())?;
-        if let Err(response) = authorize_assets(&state, &admin_request).await {
-            return to_worker_response(response);
         }
         return Ok(Response::from_bytes(asset.bytes.to_vec())?
             .with_status(200)
