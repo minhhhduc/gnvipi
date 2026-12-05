@@ -17,8 +17,6 @@ use crate::AdminState;
 
 const ADMIN_DEFAULT_DAYS: i64 = 90;
 const GATEWAY_DEFAULT_DAYS: i64 = 365;
-const REVEAL_TTL_MINUTES: i64 = 5;
-const REVEAL_MAX_ATTEMPTS: i64 = 5;
 
 fn hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -266,33 +264,24 @@ pub async fn reveal_request(
     let Some(email) = owner.email.as_deref().filter(|email| email.contains('@')) else {
         return error(400, "the token owner has no email address");
     };
-    let code = match six_digit_code() {
+    let code = match crate::otp::six_digit_code() {
         Some(code) => code,
         None => return error(500, "could not generate a verification code"),
     };
     if let Err(message) = state.mailer.send_code(email, &code).await {
         return error(503, message);
     }
-    let value = json!({
-        "hash": hex(&token_digest(&code)),
-        "expires_at": iso_from_ms(shift_minutes(state.now_ms, REVEAL_TTL_MINUTES)),
-        "attempts": 0,
-    });
-    // The reveal state lives in system_state, which is outside the settings
-    // allowlist; write it directly through the port.
-    if let Err(err) = state
-        .db
-        .execute(
-            "INSERT INTO system_state (key, value) VALUES (?1, ?2)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            &[
-                reveal_state_key(id).into(),
-                gnvipi_store::SqlValue::Text(value.to_string()),
-            ],
-        )
-        .await
+    let requester = access.user_id().unwrap_or("");
+    if let Err(message) = crate::otp::issue(
+        state.db,
+        &reveal_state_key(id),
+        &code,
+        requester,
+        state.now_ms,
+    )
+    .await
     {
-        return error(500, err.to_string());
+        return error(500, message);
     }
     let _ = append_audit(
         state.db,
@@ -341,54 +330,18 @@ pub async fn reveal(
     if otp.len() != 6 {
         return field_error(400, "otp", "Enter the six-digit code");
     }
-    let rows = match state
-        .db
-        .query(
-            "SELECT value FROM system_state WHERE key = ?1",
-            &[reveal_state_key(id).into()],
-        )
-        .await
-    {
-        Ok(rows) => rows,
-        Err(err) => return error(500, err.to_string()),
-    };
-    let Some(row) = rows.first() else {
-        return error(400, "request a new verification code");
-    };
-    let stored: serde_json::Value = row
-        .get("value")
-        .and_then(|value| value.as_str())
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or(serde_json::Value::Null);
-    let attempts = stored.get("attempts").and_then(|v| v.as_i64()).unwrap_or(0);
-    let expires = stored
-        .get("expires_at")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    if attempts >= REVEAL_MAX_ATTEMPTS {
-        return error(429, "too many attempts; request a new code");
-    }
-    if expires <= iso_from_ms(state.now_ms).as_str() {
-        return error(400, "verification code expired");
-    }
-    let expected = stored.get("hash").and_then(|v| v.as_str()).unwrap_or("");
-    if !constant_eq(&hex(&token_digest(otp)), expected) {
-        let value = json!({
-            "hash": expected,
-            "expires_at": expires,
-            "attempts": attempts + 1,
-        });
-        let _ = state
-            .db
-            .execute(
-                "UPDATE system_state SET value = ?2 WHERE key = ?1",
-                &[
-                    reveal_state_key(id).into(),
-                    gnvipi_store::SqlValue::Text(value.to_string()),
-                ],
-            )
-            .await;
-        return field_error(400, "otp", "Incorrect verification code");
+    match crate::otp::verify(state.db, &reveal_state_key(id), otp, state.now_ms).await {
+        Ok(()) => {}
+        Err(crate::otp::VerifyError::Wrong) => {
+            return field_error(400, "otp", "Incorrect verification code")
+        }
+        Err(crate::otp::VerifyError::Expired) => return error(400, "verification code expired"),
+        Err(crate::otp::VerifyError::TooMany) => {
+            return error(429, "too many attempts; request a new code")
+        }
+        Err(crate::otp::VerifyError::Missing) => {
+            return error(400, "request a new verification code")
+        }
     }
     let cipher = match token_reveal_cipher(state.db, id).await {
         Ok(Some(cipher)) => cipher,
@@ -402,13 +355,7 @@ pub async fn reveal(
         "token",
         cipher.2,
     );
-    let _ = state
-        .db
-        .execute(
-            "DELETE FROM system_state WHERE key = ?1",
-            &[reveal_state_key(id).into()],
-        )
-        .await;
+    crate::otp::consume(state.db, &reveal_state_key(id)).await;
     match decrypted {
         Ok(bytes) => match String::from_utf8(bytes) {
             Ok(raw) => {
@@ -436,21 +383,4 @@ pub async fn reveal(
         },
         Err(err) => error(500, err.to_string()),
     }
-}
-
-fn constant_eq(a: &str, b: &str) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.bytes()
-        .zip(b.bytes())
-        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-        == 0
-}
-
-fn six_digit_code() -> Option<String> {
-    let mut bytes = [0u8; 4];
-    getrandom::getrandom(&mut bytes).ok()?;
-    let number = u32::from_le_bytes(bytes) % 1_000_000;
-    Some(format!("{number:06}"))
 }

@@ -13,6 +13,7 @@ mod http;
 mod keys;
 mod mail;
 mod models;
+mod otp;
 mod probe;
 mod providers;
 mod stats;
@@ -290,6 +291,15 @@ async fn route_with_id(
                         ("POST", Some("keys"), Some("test")) => {
                             Some(keys::test(state, access, provider_id, key_id).await)
                         }
+                        ("POST", Some("keys"), Some("reveal")) => match segments.next() {
+                            None => Some(
+                                keys::reveal(state, access, provider_id, key_id, request).await,
+                            ),
+                            Some("request") => {
+                                Some(keys::reveal_request(state, access, provider_id, key_id).await)
+                            }
+                            _ => None,
+                        },
                         _ => None,
                     }
                 }

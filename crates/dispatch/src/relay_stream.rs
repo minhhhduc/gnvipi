@@ -126,6 +126,8 @@ pub struct FrameTranslator {
     last_usage: Option<gnvipi_protocol::ir::Usage>,
     /// Last non-empty stop reason reported in a `Finish`.
     stop_reason: Option<String>,
+    /// Set once the deferred terminal event has been written.
+    terminal_emitted: bool,
 }
 
 impl FrameTranslator {
@@ -137,6 +139,7 @@ impl FrameTranslator {
             finished: false,
             last_usage: None,
             stop_reason: None,
+            terminal_emitted: false,
         }
     }
 
@@ -154,6 +157,8 @@ impl FrameTranslator {
             }
         }
         if self.finished {
+            // Terminal events are deferred so a late usage chunk can be
+            // attached; nothing else is forwarded after `finish_reason`.
             return Vec::new();
         }
         if self.writer.is_none() {
@@ -171,6 +176,7 @@ impl FrameTranslator {
         }
         if matches!(event, StreamEvent::Finish { .. }) {
             self.finished = true;
+            return Vec::new();
         }
         let bytes = self
             .writer
@@ -193,15 +199,26 @@ impl FrameTranslator {
         Ok(out)
     }
 
-    /// Emits the terminal events when the upstream ended without a Finish.
+    /// Emits the deferred terminal events (also when the upstream ended
+    /// without a Finish). Idempotent.
     pub fn finish(&mut self) -> Vec<u8> {
-        if self.finished || self.writer.is_none() {
+        if self.terminal_emitted || self.writer.is_none() {
             return Vec::new();
         }
-        self.push_event(&StreamEvent::Finish {
-            stop_reason: String::new(),
-            usage: None,
-        })
+        self.terminal_emitted = true;
+        let event = StreamEvent::Finish {
+            stop_reason: self.stop_reason.clone().unwrap_or_default(),
+            usage: self.last_usage.clone(),
+        };
+        let bytes = self
+            .writer
+            .as_mut()
+            .expect("writer initialised")
+            .encode(&event);
+        if !bytes.is_empty() {
+            self.committed = true;
+        }
+        bytes
     }
 
     pub fn committed(&self) -> bool {
@@ -235,7 +252,8 @@ impl<R: BufRead> StreamTranslator<R> {
     pub fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, StreamError> {
         loop {
             let Some(event) = self.parser.next()? else {
-                return Ok(None);
+                let tail = self.inner.finish();
+                return Ok(if tail.is_empty() { None } else { Some(tail) });
             };
             let bytes = self.inner.push_event(&event);
             if !bytes.is_empty() {
@@ -349,11 +367,11 @@ mod usage_tests {
         assert_eq!(translator.last_usage(), None);
         assert_eq!(translator.stop_reason(), None);
 
-        let terminal = translator.push_event(&StreamEvent::Finish {
+        let pending = translator.push_event(&StreamEvent::Finish {
             stop_reason: "end_turn".into(),
             usage: Some(usage(3, 4)),
         });
-        assert!(!terminal.is_empty());
+        assert!(pending.is_empty());
         assert_eq!(translator.last_usage(), Some(usage(3, 4)));
         assert_eq!(translator.stop_reason().as_deref(), Some("end_turn"));
 
@@ -368,6 +386,9 @@ mod usage_tests {
         assert!(late.is_empty());
         assert_eq!(translator.last_usage(), Some(usage(7, 11)));
         assert_eq!(translator.stop_reason().as_deref(), Some("end_turn"));
+        let terminal = translator.finish();
+        let text = String::from_utf8(terminal).unwrap();
+        assert!(text.contains("\"output_tokens\":11"), "{text}");
         assert!(translator.finish().is_empty());
     }
 
@@ -387,9 +408,11 @@ mod usage_tests {
                     .unwrap(),
             );
         }
+        out.extend(translator.finish());
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("\"text\":\"hi\""), "{text}");
-        assert!(text.contains("message_stop"), "{text}");
+        assert!(text.contains("event: message_stop"), "{text}");
+        assert!(text.contains("\"output_tokens\":11"), "{text}");
         assert_eq!(translator.last_usage(), Some(usage(5, 11)));
         assert_eq!(translator.stop_reason().as_deref(), Some("stop"));
         assert!(translator.finish().is_empty());
@@ -416,18 +439,51 @@ mod finish_tests {
     use super::*;
 
     #[test]
-    fn ignores_events_after_finish() {
+    fn terminal_is_deferred_and_emitted_once() {
         let mut translator = FrameTranslator::new(Protocol::AnthropicMessages);
-        let first = translator.push_event(&StreamEvent::Finish {
-            stop_reason: "end_turn".into(),
-            usage: None,
-        });
-        assert!(!first.is_empty());
-        let second = translator.push_event(&StreamEvent::Finish {
-            stop_reason: String::new(),
-            usage: None,
-        });
-        assert!(second.is_empty());
+        assert!(translator
+            .push_event(&StreamEvent::Finish {
+                stop_reason: "end_turn".into(),
+                usage: None,
+            })
+            .is_empty());
+        assert!(translator
+            .push_event(&StreamEvent::Finish {
+                stop_reason: String::new(),
+                usage: None,
+            })
+            .is_empty());
+        let terminal = translator.finish();
+        let text = String::from_utf8(terminal).unwrap();
+        assert!(text.contains("message_stop"), "{text}");
+        assert_eq!(text.matches("event: message_stop").count(), 1, "{text}");
         assert!(translator.finish().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod terminal_usage_tests {
+    use super::*;
+
+    #[test]
+    fn terminal_event_carries_late_usage() {
+        let mut translator = FrameTranslator::new(Protocol::AnthropicMessages);
+        let mut out = Vec::new();
+        for frame in [
+            "data: {\"id\":\"c\",\"model\":\"m\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+            "data: {\"id\":\"c\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"id\":\"c\",\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":3}}\n\n",
+            "data: [DONE]\n\n",
+        ] {
+            out.extend(
+                translator
+                    .push_frame(Protocol::OpenAIChat, frame.as_bytes())
+                    .unwrap(),
+            );
+        }
+        out.extend(translator.finish());
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("\"output_tokens\":3"), "{text}");
+        assert_eq!(text.matches("event: message_stop").count(), 1, "{text}");
     }
 }

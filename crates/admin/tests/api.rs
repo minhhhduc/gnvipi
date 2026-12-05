@@ -1124,3 +1124,82 @@ async fn stats_frames_are_served_from_the_d1_ring() {
     assert_eq!(fixture.call(past).await.status, 429);
     let _ = csrf;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn key_secret_reveal_requires_the_mailed_otp() {
+    let fixture = fixture().await;
+    let (cookies, csrf) = superuser_auth(&fixture).await;
+    seeded_provider(&fixture, &cookies, &csrf).await;
+
+    let create = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            "/admin/api/providers/prov/keys",
+            json!({"name": "reveal", "auth_scheme": "bearer", "secret": "sk-reveal-9876"}),
+        ),
+    );
+    let key = body(&fixture.call(create).await);
+    let key_id = key["id"].as_str().unwrap().to_owned();
+
+    let request_otp = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            &format!("/admin/api/providers/prov/keys/{key_id}/reveal/request"),
+            json!({}),
+        ),
+    );
+    let response = fixture.call(request_otp).await;
+    assert_eq!(
+        response.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    assert_eq!(body(&response)["to"], "boss@example.com");
+    let sent = fixture.mailer.last().expect("mail");
+    assert_eq!(sent.code.len(), 6);
+
+    let wrong = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            &format!("/admin/api/providers/prov/keys/{key_id}/reveal"),
+            json!({"otp": "000000"}),
+        ),
+    );
+    assert_eq!(fixture.call(wrong).await.status, 400);
+
+    let right = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            &format!("/admin/api/providers/prov/keys/{key_id}/reveal"),
+            json!({"otp": sent.code}),
+        ),
+    );
+    let response = fixture.call(right).await;
+    assert_eq!(
+        response.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    assert_eq!(body(&response)["secret"], "sk-reveal-9876");
+
+    let reuse = authed(
+        &cookies,
+        &csrf,
+        json_request(
+            "POST",
+            &format!("/admin/api/providers/prov/keys/{key_id}/reveal"),
+            json!({"otp": sent.code}),
+        ),
+    );
+    assert_eq!(fixture.call(reuse).await.status, 400);
+}

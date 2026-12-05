@@ -531,3 +531,123 @@ async fn record_audit(
     )
     .await;
 }
+
+pub async fn reveal_request(
+    state: &AdminState<'_>,
+    access: &Access,
+    provider_id: &str,
+    id: &str,
+) -> Response {
+    let snapshot = match load(state).await {
+        Ok(snapshot) => snapshot,
+        Err(response) => return response,
+    };
+    let Some(key) = find_key(&snapshot, provider_id, id) else {
+        return error(404, "key not found");
+    };
+    if !can_reach(access, key) {
+        return error(403, "forbidden");
+    }
+    if key.secret.is_none() {
+        return error(409, "this key has no stored secret");
+    }
+    let recipient = match &key.owner_id {
+        Some(owner) => match gnvipi_store::user_by_id(state.db, owner).await {
+            Ok(Some(user)) => user,
+            _ => return error(409, "key owner no longer exists"),
+        },
+        None => match access.user() {
+            Some(user) => user.clone(),
+            None => return error(403, "sign in as a superuser to reveal a shared key"),
+        },
+    };
+    let Some(email) = recipient
+        .email
+        .as_deref()
+        .filter(|email| email.contains('@'))
+    else {
+        return error(400, "the key owner has no email address");
+    };
+    let Some(code) = crate::otp::six_digit_code() else {
+        return error(500, "could not generate a verification code");
+    };
+    if let Err(message) = state.mailer.send_code(email, &code).await {
+        return error(503, message);
+    }
+    let state_key = crate::otp::state_key("key_reveal", id);
+    let requester = access.user_id().unwrap_or("");
+    if let Err(message) =
+        crate::otp::issue(state.db, &state_key, &code, requester, state.now_ms).await
+    {
+        return error(500, message);
+    }
+    record_audit(
+        state,
+        access,
+        "key.reveal.request",
+        provider_id,
+        id,
+        &key.name,
+        None,
+    )
+    .await;
+    json_response(200, json!({"to": email}))
+}
+
+pub async fn reveal(
+    state: &AdminState<'_>,
+    access: &Access,
+    provider_id: &str,
+    id: &str,
+    request: &Request,
+) -> Response {
+    let snapshot = match load(state).await {
+        Ok(snapshot) => snapshot,
+        Err(response) => return response,
+    };
+    let Some(key) = find_key(&snapshot, provider_id, id) else {
+        return error(404, "key not found");
+    };
+    if !can_reach(access, key) {
+        return error(403, "forbidden");
+    }
+    let body = match request.json() {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let otp = body.get("otp").and_then(Value::as_str).unwrap_or("").trim();
+    if otp.len() != 6 {
+        return field_error(400, "otp", "Enter the six-digit code");
+    }
+    let state_key = crate::otp::state_key("key_reveal", id);
+    match crate::otp::verify(state.db, &state_key, otp, state.now_ms).await {
+        Ok(()) => {}
+        Err(crate::otp::VerifyError::Wrong) => {
+            return field_error(400, "otp", "Incorrect verification code")
+        }
+        Err(crate::otp::VerifyError::Expired) => return error(400, "verification code expired"),
+        Err(crate::otp::VerifyError::TooMany) => {
+            return error(429, "too many attempts; request a new code")
+        }
+        Err(crate::otp::VerifyError::Missing) => {
+            return error(400, "request a new verification code")
+        }
+    }
+    let decrypted = match key.decrypt_secret(state.keyring) {
+        Ok(Some(secret)) => secret,
+        Ok(None) => return error(409, "this key has no stored secret"),
+        Err(err) => return error(500, err.to_string()),
+    };
+    crate::otp::consume(state.db, &state_key).await;
+    record_audit(
+        state,
+        access,
+        "key.reveal",
+        provider_id,
+        id,
+        &key.name,
+        None,
+    )
+    .await;
+    json_response(200, json!({"secret": decrypted}))
+}
