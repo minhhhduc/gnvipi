@@ -114,6 +114,9 @@ export function ModelsView({ user }: { user: AdminUser }) {
 
   useEffect(() => {
     void load();
+    // The catalog card only appears when something can actually serve it, so the
+    // routability of the catalog has to be known before that view is opened.
+    void loadNvidiaModels();
   }, []);
 
   const selected = selectedID ? providers.find((p) => p.id === selectedID) ?? null : null;
@@ -178,6 +181,8 @@ export function ModelsView({ user }: { user: AdminUser }) {
     }
   };
 
+  const catalogCallable = nvidiaModels.filter((model) => model.routable).length;
+
   const openNvidia = async () => {
     setNvidiaOpen(true);
     await loadNvidiaModels();
@@ -187,7 +192,7 @@ export function ModelsView({ user }: { user: AdminUser }) {
     return <ModelCallView model={callModel} onBack={() => setCallModel(null)} />;
   }
 
-  if (nvidiaOpen) {
+  if (nvidiaOpen && catalogCallable > 0) {
     return (
       <>
         <PageHeader title="NVIDIA Playground" sub="Shared Chrome captcha pool · no per-user key">
@@ -203,15 +208,6 @@ export function ModelsView({ user }: { user: AdminUser }) {
             {rescanError
               ? `Rescan failed: ${rescanError}`
               : `Rescan complete: ${rescanSummary(rescanResult!)} · ${new Date(rescanResult!.scanned_at).toLocaleString()}`}
-          </div>
-        )}
-        {nvidiaModels.length > 0 && !nvidiaModels.some((model) => model.routable) && (
-          <div class="mb-3 rounded-lg border border-line bg-panel2 px-3 py-2 text-xs text-dim" role="status">
-            The catalog lists these models, but no provider key serves them yet — add a provider on{" "}
-            <button type="button" class="text-accent underline-offset-2 hover:underline" onClick={() => setNvidiaOpen(false)}>
-              All providers
-            </button>{" "}
-            to make them callable.
           </div>
         )}
         <Card>
@@ -301,6 +297,7 @@ export function ModelsView({ user }: { user: AdminUser }) {
         <Card><Empty title="Loading…" body="Reading providers." /></Card>
       ) : (
         <div class="grid gap-2.5">
+          {catalogCallable > 0 && (
           <div class="card relative px-3 py-2.5">
             <div class="flex items-center gap-2">
               <span class="pill pill-ok">● shared</span>
@@ -314,6 +311,7 @@ export function ModelsView({ user }: { user: AdminUser }) {
               <button class="btn btn-sm" onClick={() => void openNvidia()}>View models</button>
             </div>
           </div>
+          )}
           {providers.length === 0 && (
             <Card><Empty title="No upstream providers" body={operator ? "Add one to route gateway models to an upstream API." : "No additional providers are available to your account."} /></Card>
           )}
