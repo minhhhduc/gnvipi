@@ -52,6 +52,10 @@ wrangler d1 migrations apply gnvipi --remote
   protocols; streaming translated per SSE frame.
 - `GET /v1/models` — D1 catalog for the calling account.
 - `GET /healthz` — liveness.
+- Hourly cron (`17 * * * *`) — retention: expired sessions, login attempts >30d,
+  audit >180d, revoked tokens >30d (deleted automatically).
+- Asset responses: shell `no-cache` + ETag (304), bundles `immutable` with a
+  `?v=<hash>` URL; a deploy changes the hash.
 - `mail-worker/` — standalone Worker (`POST /send`) that relays reveal codes over SMTP; deploy with `wrangler deploy --config mail-worker/wrangler.jsonc`; the gateway reaches it over the `MAIL_RELAY` service binding, so it needs no route
 - `/` + clean console paths — Admin Console (sessions/CSRF, users, tokens reveal,
   providers/keys/models, config, stats frames, audit, chromes, NVIDIA rescan,
