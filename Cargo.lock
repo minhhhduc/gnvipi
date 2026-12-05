@@ -445,7 +445,11 @@ name = "gnvipi-worker"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "futures-util",
+ "gnvipi-adapters",
  "gnvipi-admin",
+ "gnvipi-dispatch",
+ "gnvipi-protocol",
  "gnvipi-security",
  "gnvipi-store",
  "serde",

@@ -10,6 +10,7 @@ pub struct Upstream {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub protocol: String,
+    pub model: String,
     pub extra_body: Value,
 }
 
@@ -145,6 +146,7 @@ pub async fn resolve(
         url,
         headers,
         protocol: provider.protocol.clone(),
+        model: route.upstream_model.clone(),
         extra_body: provider.extra_body.clone(),
     }))
 }

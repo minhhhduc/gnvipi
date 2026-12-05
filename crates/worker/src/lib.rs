@@ -13,14 +13,13 @@ use subtle::ConstantTimeEq;
 mod admin_glue;
 mod d1;
 mod gateway_d1;
+mod inbound;
 
 pub use d1::D1Db;
 
 use worker::*;
 
 /// Requests above this size are rejected before reaching an upstream.
-const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
-
 /// One upstream provider. `base_url` already points at the API root
 /// (for example `https://inference.example.com/openai` or `.../v1`).
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -37,7 +36,7 @@ pub struct ProviderConfig {
 }
 
 impl ProviderConfig {
-    fn chat_url(&self) -> String {
+    pub(crate) fn chat_url(&self) -> String {
         format!("{}/chat/completions", self.base_url.trim_end_matches('/'))
     }
 
@@ -198,12 +197,24 @@ async fn route(request: Request, env: &Env) -> Result<Response> {
         );
     }
 
+    if let Some(protocol) = inbound::protocol_for_path(&path) {
+        if request.method() != Method::Post {
+            return error_json(405, "invalid_request", "method not allowed");
+        }
+        return inbound::proxy(
+            request,
+            env,
+            db.as_ref(),
+            owner.as_deref(),
+            protocol,
+            config.as_ref(),
+        )
+        .await;
+    }
+
     match (request.method(), path.as_str()) {
         (Method::Get, "/v1/models") => {
             list_models(db.as_ref(), owner.as_deref(), config.as_ref()).await
-        }
-        (Method::Post, "/v1/chat/completions") => {
-            proxy_chat(request, env, db.as_ref(), owner.as_deref(), config.as_ref()).await
         }
         _ => error_json(404, "not_found", "unknown route"),
     }
@@ -242,118 +253,6 @@ fn list_models_env(config: &GatewayConfig) -> Result<Response> {
         .map(|(model, provider)| json!({"id": model, "object": "model", "owned_by": provider}))
         .collect();
     Response::from_json(&json!({"object": "list", "data": data}))
-}
-
-async fn proxy_chat(
-    mut request: Request,
-    env: &Env,
-    db: Option<&D1Db>,
-    owner: Option<&str>,
-    config: Option<&GatewayConfig>,
-) -> Result<Response> {
-    let body = request.bytes().await?;
-    if body.len() > MAX_BODY_BYTES {
-        return error_json(413, "invalid_request", "request body is too large");
-    }
-    let payload: Value = match serde_json::from_slice(&body) {
-        Ok(payload) => payload,
-        Err(_) => return error_json(400, "invalid_request", "request body is not valid JSON"),
-    };
-    let model = payload.get("model").and_then(Value::as_str).unwrap_or("");
-    if model.is_empty() {
-        return error_json(400, "invalid_request", "model is required");
-    }
-
-    if let Some(db) = db {
-        match gateway_d1::resolve(env, db, owner, model).await {
-            Ok(Some(upstream)) => {
-                if upstream.protocol != "openai-chat" {
-                    return error_json(
-                        502,
-                        "upstream_protocol_unavailable",
-                        "cross-protocol streaming is not wired for this provider",
-                    );
-                }
-                let mut payload = payload;
-                merge_extra_body(&mut payload, &upstream.extra_body);
-                let body = match serde_json::to_string(&payload) {
-                    Ok(body) => body,
-                    Err(_) => return error_json(500, "internal_error", "could not encode request"),
-                };
-                return send_upstream(body, &upstream.url, &upstream.headers).await;
-            }
-            Ok(None) => {}
-            Err(message) => return error_json(503, "provider_unavailable", &message),
-        }
-    }
-
-    let Some(config) = config else {
-        return error_json(404, "model_not_found", "no provider serves this model");
-    };
-    let provider = match config.provider_for(model) {
-        Some(provider) => provider,
-        None => return error_json(404, "model_not_found", "no provider serves this model"),
-    };
-    let text = match String::from_utf8(body) {
-        Ok(text) => text,
-        Err(_) => return error_json(400, "invalid_request", "request body must be UTF-8"),
-    };
-    send_upstream(
-        text,
-        &provider.chat_url(),
-        &[(
-            "authorization".into(),
-            format!("Bearer {}", provider.api_key),
-        )],
-    )
-    .await
-}
-
-fn merge_extra_body(payload: &mut Value, extra: &Value) {
-    let (Some(payload), Value::Object(extra)) = (payload.as_object_mut(), extra) else {
-        return;
-    };
-    for (key, value) in extra {
-        if key != "model" && key != "stream" {
-            payload.entry(key.clone()).or_insert_with(|| value.clone());
-        }
-    }
-}
-
-async fn send_upstream(body: String, url: &str, headers: &[(String, String)]) -> Result<Response> {
-    let mut init = RequestInit::new();
-    init.with_method(Method::Post)
-        .with_body(Some(worker::wasm_bindgen::JsValue::from_str(&body)));
-    let mut upstream = Request::new_with_init(url, &init)?;
-    upstream
-        .headers_mut()?
-        .set("content-type", "application/json")?;
-    for (name, value) in headers {
-        upstream.headers_mut()?.set(name, value)?;
-    }
-
-    let mut response = Fetch::Request(upstream).send().await?;
-    let status = response.status_code();
-    let content_type = response.headers().get("content-type").ok().flatten();
-
-    if content_type
-        .as_deref()
-        .map(|value| value.starts_with("text/event-stream"))
-        .unwrap_or(false)
-    {
-        let mut out = Response::from_stream(response.stream()?)?.with_status(status);
-        out.headers_mut().set("content-type", "text/event-stream")?;
-        out.headers_mut().set("cache-control", "no-store")?;
-        out.headers_mut().set("x-accel-buffering", "no")?;
-        return Ok(out);
-    }
-
-    let bytes = response.bytes().await?;
-    let mut out = Response::from_bytes(bytes)?.with_status(status);
-    if let Some(content_type) = content_type {
-        out.headers_mut().set("content-type", &content_type)?;
-    }
-    Ok(out)
 }
 
 #[cfg(test)]
