@@ -363,15 +363,19 @@ pub fn spa_index_for(path: &str) -> bool {
     } else {
         path
     };
+    // Must stay in step with PAGE_PATHS in web/admin/src/lib/router.ts.
     matches!(
         path,
         "/" | "/login"
+            | "/playground"
             | "/stats"
             | "/models"
+            | "/tokens"
+            | "/api"
+            | "/usage"
             | "/docs"
             | "/config"
             | "/chromes"
-            | "/tokens"
             | "/users"
             | "/audit"
     )
