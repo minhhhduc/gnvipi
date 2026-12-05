@@ -20,9 +20,9 @@ const COLORS = {
 function Kpi({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
     <div class="bg-panel px-3.5 py-3">
-      <div class="text-[11px] text-dim">{label}</div>
-      <div class="mt-1 text-[22px] font-semibold tabular-nums tracking-[-0.02em]">{value}</div>
-      <div class="mt-0.5 text-[11px] text-dim">{detail}</div>
+      <div class="text-[0.6875rem] text-dim">{label}</div>
+      <div class="mt-1 text-[1.375rem] font-semibold tabular-nums tracking-[-0.02em]">{value}</div>
+      <div class="mt-0.5 text-[0.6875rem] text-dim">{detail}</div>
     </div>
   );
 }
@@ -31,7 +31,7 @@ function ChartCard({ title, sub, children }: { title: string; sub: string; child
   return (
     <Card>
       <CardHead title={title} sub={sub} />
-      <div class="px-[15px] py-3.5">{children}</div>
+      <div class="px-[0.9375rem] py-3.5">{children}</div>
     </Card>
   );
 }

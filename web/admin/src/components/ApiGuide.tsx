@@ -14,10 +14,10 @@ export function Snippet({ label, code }: { label: string; code: string }) {
   return (
     <div>
       <div class="mb-1 flex items-center justify-between">
-        <span class="text-[11px] font-semibold uppercase tracking-[0.05em] text-dim">{label}</span>
+        <span class="text-[0.6875rem] font-semibold uppercase tracking-[0.05em] text-dim">{label}</span>
         <button type="button" class="btn btn-sm" onClick={copy}>Copy</button>
       </div>
-      <pre class="mono overflow-x-auto rounded-lg border border-line bg-panel2 px-3 py-2.5 text-[11px] leading-5">{code}</pre>
+      <pre class="mono overflow-x-auto rounded-lg border border-line bg-panel2 px-3 py-2.5 text-[0.6875rem] leading-5">{code}</pre>
     </div>
   );
 }
@@ -26,7 +26,7 @@ export function Snippet({ label, code }: { label: string; code: string }) {
 export function AutomodeNote({ protocol }: { protocol: Protocol }) {
   const { navigate } = useGateway();
   return (
-    <div class="rounded-lg border border-line bg-panel2 px-3 py-2.5 text-[11px] leading-5 text-dim">
+    <div class="rounded-lg border border-line bg-panel2 px-3 py-2.5 text-[0.6875rem] leading-5 text-dim">
       <div class="mb-1 text-xs font-semibold text-fg">Setting up automode</div>
       <div>
         1. Gateway target: open{" "}

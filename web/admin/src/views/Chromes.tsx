@@ -83,9 +83,9 @@ export function ChromesView() {
       {error && <div class="mb-3 rounded-lg border border-bad bg-bad-soft px-3 py-2 text-xs text-bad">{error}</div>}
 
       <Card class="mb-3">
-        <div class="flex flex-wrap items-center gap-6 px-[22px] py-6">
+        <div class="flex flex-wrap items-center gap-6 px-[1.375rem] py-6">
           <div>
-            <div class="text-[30px] font-bold tracking-[-0.04em]">{running ? "Enabled" : status?.state || "Idle"}</div>
+            <div class="text-[1.875rem] font-bold tracking-[-0.04em]">{running ? "Enabled" : status?.state || "Idle"}</div>
             <div class="text-xs text-dim">{totalCount > 0 ? `${totalCount} workers allocated` : "No Chrome processes allocated"}</div>
           </div>
           <Stat value={status?.ready ?? 0} label="ready tokens" />
@@ -110,7 +110,7 @@ export function ChromesView() {
 
       <Card class="mb-3">
         <CardHead title="Pool target" sub="How many captcha tokens to keep ready, and how many extractors to run" />
-        <div class="flex flex-wrap items-end gap-3 px-[22px] py-4">
+        <div class="flex flex-wrap items-end gap-3 px-[1.375rem] py-4">
           <label class="block text-xs font-semibold">
             Ready tokens
             <input
@@ -151,7 +151,7 @@ export function ChromesView() {
           >
             Save target
           </button>
-          <span class="text-[11px] text-dim">Applies the next time the pool starts.</span>
+          <span class="text-[0.6875rem] text-dim">Applies the next time the pool starts.</span>
         </div>
       </Card>
 
@@ -160,7 +160,8 @@ export function ChromesView() {
         {!status?.chromes.length ? (
           <Empty title="No Chrome processes allocated" body="Start All launches the pool; each worker can be killed to free its RAM." />
         ) : (
-          <table class="table">
+          <div class="overflow-x-auto">
+            <table class="table min-w-[32rem]">
             <thead>
               <tr><th class="w-14">#</th><th>State</th><th>PID</th><th>Extracts</th><th>Last OK</th><th /></tr>
             </thead>
@@ -199,7 +200,8 @@ export function ChromesView() {
                 </tr>
               ))}
             </tbody>
-          </table>
+            </table>
+          </div>
         )}
       </Card>
 
@@ -234,9 +236,9 @@ export function ChromesView() {
 
 function Stat({ value, label }: { value: number | string; label: string }) {
   return (
-    <div class="border-l border-line px-[18px] text-center">
+    <div class="border-l border-line px-[1.125rem] text-center">
       <div class="text-2xl font-bold tabular-nums tracking-[-0.03em]">{value}</div>
-      <div class="text-[10px] font-semibold uppercase tracking-[0.05em] text-dim">{label}</div>
+      <div class="text-[0.625rem] font-semibold uppercase tracking-[0.05em] text-dim">{label}</div>
     </div>
   );
 }

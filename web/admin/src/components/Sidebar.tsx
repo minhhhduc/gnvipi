@@ -13,7 +13,7 @@ export function Sidebar({ page, user }: { page: Page; user: AdminUser }) {
         <NavLink key={item.page} item={item} current={page} />
       ))}
       {adminItems.length > 0 && (
-        <div class="px-2 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Admin</div>
+        <div class="px-2 pb-1 pt-3 text-[0.625rem] font-semibold uppercase tracking-[0.08em] text-dim2">Admin</div>
       )}
       {adminItems.map((item) => (
         <NavLink key={item.page} item={item} current={page} />

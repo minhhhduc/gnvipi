@@ -38,7 +38,7 @@ export function Shell({
               navigate("stats");
             }}
           >
-            <span class="grid size-[26px] place-items-center rounded-lg bg-accent text-[11px] font-extrabold text-white">GN</span>
+            <span class="grid size-[1.625rem] place-items-center rounded-lg bg-accent text-[0.6875rem] font-extrabold text-white">GN</span>
             <b class="hidden text-sm tracking-[-0.02em] sm:block">gnvipi</b>
           </a>
           <div class="hidden min-w-0 flex-1 items-center gap-1.5 px-2 text-xs text-dim2 md:flex">
@@ -72,7 +72,7 @@ export function Shell({
       <div class="flex">
         <Sidebar page={page} user={user} />
         <div class="min-w-0 flex-1">
-          <main class="mx-auto w-full max-w-[1240px] px-4 pb-16 pt-4 md:px-6 md:pt-6">{children}</main>
+          <main class="mx-auto w-full max-w-[77.5rem] px-4 pb-16 pt-4 md:px-6 md:pt-6">{children}</main>
         </div>
       </div>
     </div>

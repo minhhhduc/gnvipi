@@ -136,7 +136,7 @@ export function UsageLogView() {
           }
         >
           {label}
-          <span class="inline-block w-2 text-[8px] leading-none text-accent" aria-hidden="true">
+          <span class="inline-block w-2 text-[0.5rem] leading-none text-accent" aria-hidden="true">
             {active ? (eventSort.direction === "asc" ? "▲" : "▼") : ""}
           </span>
         </button>
@@ -164,7 +164,7 @@ export function UsageLogView() {
           </button>
         </CardHead>
         {frameError && (
-          <div class="border-b border-bad bg-bad-soft px-[15px] py-2 text-xs text-bad">
+          <div class="border-b border-bad bg-bad-soft px-[0.9375rem] py-2 text-xs text-bad">
             {frameError}
             {throttled ? ` Retry in ${Math.ceil((retryAt - now) / 1000)}s.` : ""}
           </div>

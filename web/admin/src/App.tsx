@@ -219,7 +219,7 @@ export function App() {
   if (authError) {
     return (
       <main class="grid min-h-screen place-items-center px-5">
-        <div class="card w-full max-w-[400px] p-6 text-center">
+        <div class="card w-full max-w-[25rem] p-6 text-center">
           <h1 class="text-lg font-bold">Session unavailable</h1>
           <p class="mt-1 text-sm text-dim">{authError}</p>
           <button type="button" class="btn btn-primary mt-4" onClick={loadSession}>Try again</button>
@@ -263,7 +263,7 @@ export function App() {
             onLogout={legacyAuth ? undefined : () => void logout().catch((err) => toast(`Sign out failed: ${err instanceof Error ? err.message : "unknown"}`, "bad"))}
           >
             {banner && (
-              <div role="alert" class="mb-3 flex items-start gap-2.5 rounded-[10px] border border-bad bg-bad-soft px-[13px] py-2.5 text-xs">
+              <div role="alert" class="mb-3 flex items-start gap-2.5 rounded-[0.625rem] border border-bad bg-bad-soft px-[0.8125rem] py-2.5 text-xs">
                 <span class="text-bad">⚠</span>
                 <div>
                   <b class="text-bad">Request failed:</b> {banner.message}{" "}

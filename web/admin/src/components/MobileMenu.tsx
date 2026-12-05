@@ -62,12 +62,12 @@ export function MobileMenu({ page, user }: { page: Page; user: AdminUser }) {
         id="console-drawer"
         aria-label="Console navigation"
         aria-hidden={!open}
-        class={`fixed inset-y-0 left-0 z-50 flex w-[16rem] max-w-[85vw] flex-col gap-1 overflow-y-auto border-r border-line bg-panel p-3 shadow-xl transition-transform duration-200 ease-out md:hidden ${
+        class={`fixed inset-y-0 left-0 z-50 flex w-64 max-w-[85vw] flex-col gap-1 overflow-y-auto border-r border-line bg-panel p-3 shadow-xl transition-transform duration-200 ease-out md:hidden ${
           open ? "translate-x-0" : "-translate-x-full"
         }`}
       >
         <div class="mb-1 flex items-center justify-between px-2">
-          <span class="text-[11px] font-semibold uppercase tracking-[0.08em] text-dim2">Menu</span>
+          <span class="text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-dim2">Menu</span>
           <button type="button" class="btn btn-sm px-2" aria-label="Close menu" onClick={() => setOpen(false)}>
             <svg
               width="14"
@@ -87,17 +87,17 @@ export function MobileMenu({ page, user }: { page: Page; user: AdminUser }) {
           <HealthPill />
         </div>
         <div onClick={() => setOpen(false)}>
-          <div class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Console</div>
+          <div class="px-2 pb-1 text-[0.625rem] font-semibold uppercase tracking-[0.08em] text-dim2">Console</div>
           {CONSOLE_NAV.filter((item) => pageAllowed(item.page, user.role)).map((item) => (
             <NavLink key={item.page} item={item} current={page} />
           ))}
           {adminItems.length > 0 && (
-            <div class="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Admin</div>
+            <div class="px-2 pb-1 pt-2 text-[0.625rem] font-semibold uppercase tracking-[0.08em] text-dim2">Admin</div>
           )}
           {adminItems.map((item) => (
             <NavLink key={item.page} item={item} current={page} />
           ))}
-          <div class="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">Account</div>
+          <div class="px-2 pb-1 pt-2 text-[0.625rem] font-semibold uppercase tracking-[0.08em] text-dim2">Account</div>
           <NavLink item={DOCS_NAV} current={page} />
         </div>
       </nav>

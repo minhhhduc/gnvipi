@@ -57,7 +57,7 @@ export function LineChart({ series, labels, height = 176, emptyMessage, format }
 
   if (!hasData) {
     return (
-      <div class="flex h-[176px] flex-col items-center justify-center gap-1 text-center text-dim">
+      <div class="flex h-[11rem] flex-col items-center justify-center gap-1 text-center text-dim">
         <span class="text-sm font-semibold text-fg">No requests yet</span>
         <span class="text-xs">{emptyMessage || "Charts appear after the first upstream call."}</span>
       </div>
@@ -82,10 +82,10 @@ export function LineChart({ series, labels, height = 176, emptyMessage, format }
   return (
     <div class="w-full">
       {series.length > 1 && (
-        <div class="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-dim">
+        <div class="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-[0.6875rem] text-dim">
           {series.map((entry) => (
             <span key={entry.label} class="flex items-center gap-1.5">
-              <span class="inline-block h-[2px] w-4 rounded-full" style={{ background: entry.color }} />
+              <span class="inline-block h-[0.125rem] w-4 rounded-full" style={{ background: entry.color }} />
               {entry.label}
             </span>
           ))}
@@ -166,7 +166,7 @@ export function LineChart({ series, labels, height = 176, emptyMessage, format }
 
         {hoverPoint && (
           <div
-            class="pointer-events-none absolute top-1 z-10 min-w-[120px] rounded-[6px] border border-line bg-panel px-2 py-1.5 text-[11px] shadow-sm"
+            class="pointer-events-none absolute top-1 z-10 min-w-[7.5rem] rounded-[0.375rem] border border-line bg-panel px-2 py-1.5 text-[0.6875rem] shadow-sm"
             style={{ left: `${tooltipLeft}px` }}
           >
             <div class="mb-0.5 text-dim">{labels[hoverPoint.index]}</div>

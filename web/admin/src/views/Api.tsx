@@ -17,19 +17,21 @@ export function ApiView() {
 
       <Card>
         <CardHead title="Endpoints" sub="Same host for every protocol" />
-        <div class="px-[15px] py-3.5">
+        <div class="px-[0.9375rem] py-3.5">
           <Snippet label="Base URL" code={origin} />
-          <table class="table mt-3">
+          <div class="overflow-x-auto">
+            <table class="table mt-3 min-w-[28rem]">
             <tbody>
               {PROTOCOLS.map(([key, label, endpoint]) => (
                 <tr key={key}>
-                  <td class="w-[220px] font-semibold">{label}</td>
+                  <td class="w-[13.75rem] font-semibold">{label}</td>
                   <td class="mono text-xs">POST {endpoint}</td>
                 </tr>
               ))}
             </tbody>
-          </table>
-          <p class="mt-2 text-[11px] text-dim">
+            </table>
+          </div>
+          <p class="mt-2 text-[0.6875rem] text-dim">
             Auth: <span class="mono">Authorization: Bearer $GNVIPI_API_KEY</span> or <span class="mono">x-api-key</span>.
           </p>
         </div>
@@ -37,7 +39,7 @@ export function ApiView() {
 
       <Card>
         <CardHead title="Sample" sub="Edit the model, switch protocol" />
-        <div class="space-y-3 px-[15px] py-3.5">
+        <div class="space-y-3 px-[0.9375rem] py-3.5">
           <input
             class="input mono w-full sm:max-w-[24em]"
             aria-label="Model"
@@ -57,7 +59,7 @@ export function ApiView() {
             ))}
           </div>
           <Snippet label={`cURL · ${path}`} code={curlSample(protocol, model.trim() || "automode", origin)} />
-          <p class="text-[11px] text-dim">
+          <p class="text-[0.6875rem] text-dim">
             Agent configs and model naming:{" "}
             <a href="/docs" onClick={(e) => { e.preventDefault(); navigate("docs"); }}>Docs</a>.
           </p>

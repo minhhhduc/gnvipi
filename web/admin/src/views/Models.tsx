@@ -220,7 +220,7 @@ export function ModelsView({ user }: { user: AdminUser }) {
                 {nvidiaModels.map((model) => (
                   <tr key={model.id}>
                     <td>
-                      <button type="button" class="mono text-left text-[12px] hover:text-accent" aria-label={`Call ${model.id}`} onClick={() => setCallModel(model.id)}>
+                      <button type="button" class="mono text-left text-[0.75rem] hover:text-accent" aria-label={`Call ${model.id}`} onClick={() => setCallModel(model.id)}>
                         {model.id}
                       </button>
                     </td>
@@ -283,10 +283,10 @@ export function ModelsView({ user }: { user: AdminUser }) {
           <div class="card relative px-3 py-2.5">
             <div class="flex items-center gap-2">
               <span class="pill pill-ok">● shared</span>
-              <b class="text-[13px]">NVIDIA Playground</b>
+              <b class="text-[0.8125rem]">NVIDIA Playground</b>
               <span class="chip">captcha</span>
             </div>
-            <div class="mt-1.5 text-[11px] text-dim">
+            <div class="mt-1.5 text-[0.6875rem] text-dim">
               Built-in models served through the shared Chrome captcha pool; no per-user key.
             </div>
             <div class="mt-2 flex flex-wrap items-center gap-1.5">
@@ -300,11 +300,11 @@ export function ModelsView({ user }: { user: AdminUser }) {
             <div key={provider.id} class="card relative px-3 py-2.5">
               <div class="flex items-center gap-2">
                 <span class={`pill ${provider.enabled ? "pill-ok" : "pill-mute"}`}>● {provider.enabled ? "enabled" : "disabled"}</span>
-                <b class="text-[13px]">{provider.name}</b>
+                <b class="text-[0.8125rem]">{provider.name}</b>
                 <span class="chip">{provider.protocol}</span>
                 {operator && (
                   <button
-                    class="menu ml-auto grid size-[26px] place-items-center rounded-[7px] border border-line bg-panel text-dim"
+                    class="menu ml-auto grid size-[1.625rem] place-items-center rounded-[0.4375rem] border border-line bg-panel text-dim"
                     aria-label={`Actions for ${provider.id}`}
                     onClick={() => setMenu(menu === provider.id ? null : provider.id)}
                   >
@@ -319,7 +319,7 @@ export function ModelsView({ user }: { user: AdminUser }) {
               )}
               <div class="mt-2 flex flex-wrap items-center gap-1.5">
                 <button class="btn btn-sm" onClick={() => setSelectedID(provider.id)}>Manage models</button>
-                <span class="text-[11px] text-dim">{(provider.models || []).length} models</span>
+                <span class="text-[0.6875rem] text-dim">{(provider.models || []).length} models</span>
                 {operator && <Switch checked={!!provider.enabled} onChange={(v) => void toggleProvider(provider, v)} label={`Enable ${provider.id}`} />}
                 {tests[provider.id] && <ProviderTestResultBadge result={tests[provider.id]} className="ml-auto max-w-full justify-end" />}
               </div>
@@ -632,7 +632,7 @@ function ProviderKeys({
         <CardHead title="Models" sub={`${groups.length} models · ${models.length} keys`}>
           <button class="btn btn-primary btn-sm" onClick={() => setModelDialog({ kind: "add" })}>New model</button>
         </CardHead>
-        <div class="border-b border-line px-[15px] py-2">
+        <div class="border-b border-line px-[0.9375rem] py-2">
           <input
             class="input h-8 w-full sm:max-w-[20em]"
             placeholder="Filter"
@@ -656,11 +656,11 @@ function ProviderKeys({
               const rows = group.rows.filter((row) => matchesKeyRow(row, keys, filter));
               const open = openKeys[groupKey] ?? group.rows.length <= 3;
               return (
-                <div class="px-[15px] py-3" key={groupKey}>
+                <div class="px-[0.9375rem] py-3" key={groupKey}>
                   <div class="flex flex-wrap items-center gap-2">
                     <div class="min-w-0 flex-1">
-                      <div class="mono truncate text-[13px] font-semibold" title={group.alias}>{group.alias}</div>
-                      <div class="text-[11px] text-dim">
+                      <div class="mono truncate text-[0.8125rem] font-semibold" title={group.alias}>{group.alias}</div>
+                      <div class="text-[0.6875rem] text-dim">
                         {group.upstreamModel || "—"} · {group.rows.length} {group.rows.length === 1 ? "key" : "keys"}
                         {group.keyOwnerID === null ? " · shared" : ""}
                       </div>
@@ -692,8 +692,8 @@ function ProviderKeys({
                           const reach = key ? keyReach(user, key) : "none";
                           return (
                             <div class="flex flex-wrap items-center gap-2 px-2.5 py-1.5" key={row.key_id}>
-                              <span class="mono max-w-[18em] truncate text-[12px]" title={key?.name ?? row.key_name}>{key?.name ?? row.key_name}</span>
-                              <span class="text-[11px] text-dim">
+                              <span class="mono max-w-[18em] truncate text-[0.75rem]" title={key?.name ?? row.key_name}>{key?.name ?? row.key_name}</span>
+                              <span class="text-[0.6875rem] text-dim">
                                 {key ? keyCredentialLabel(key) : "No key"}
                                 {key && !key.enabled ? " · disabled" : ""}
                                 {key ? ` · ${keyOwnerLabel(user, key)}` : ""}
@@ -729,7 +729,7 @@ function ProviderKeys({
                             </div>
                           );
                         })}
-                        {rows.length === 0 && <div class="p-2 text-[11px] text-dim">No keys match.</div>}
+                        {rows.length === 0 && <div class="p-2 text-[0.6875rem] text-dim">No keys match.</div>}
                       </div>
                       <div class="border-t border-line p-2">
                         <button class="btn btn-sm" onClick={() => setAddKeyGroup(group)}>Add key</button>
@@ -927,7 +927,7 @@ function KeyEditorDialog({
             <input type="checkbox" checked={shared} disabled={busy} onChange={(e) => setShared(e.currentTarget.checked)} />
             <span>
               Shared key (no owner)
-              <span class="mt-0.5 block text-[11px] font-normal text-dim">Shared keys serve every account, but still need a credential to reach the provider.</span>
+              <span class="mt-0.5 block text-[0.6875rem] font-normal text-dim">Shared keys serve every account, but still need a credential to reach the provider.</span>
             </span>
           </label>
         )}
@@ -943,7 +943,7 @@ function KeyEditorDialog({
             placeholder="sent as x-api-key"
             onInput={(e) => setApiKey((e.currentTarget as HTMLInputElement).value)} />
         </label>
-        <span class="block text-[11px] font-normal text-dim">
+        <span class="block text-[0.6875rem] font-normal text-dim">
           Fill either or both. Sent as Authorization: Bearer (auth key) and x-api-key (api key). Editing with both blank keeps the stored credential. Write-only: only the last four characters are shown later.
         </span>
         {error && <div role="alert" class="rounded-lg border border-bad bg-bad-soft px-3 py-2 text-xs text-bad">{error}</div>}
@@ -1041,7 +1041,7 @@ function ModelEditorDialog({
                 placeholder="sent as x-api-key"
                 onInput={(e) => setApiKey((e.currentTarget as HTMLInputElement).value)} />
             </label>
-            <span class="block text-[11px] font-normal text-dim">
+            <span class="block text-[0.6875rem] font-normal text-dim">
               The first key is created with the model. Add more keys from the model row. Leave both blank for a provider that needs no credential.
             </span>
             {canShare && (
@@ -1049,7 +1049,7 @@ function ModelEditorDialog({
                 <input type="checkbox" checked={shared} onChange={(e) => setShared(e.currentTarget.checked)} />
                 <span>
                   Shared model (no owner)
-                  <span class="mt-0.5 block text-[11px] font-normal text-dim">The model and its keys serve every account.</span>
+                  <span class="mt-0.5 block text-[0.6875rem] font-normal text-dim">The model and its keys serve every account.</span>
                 </span>
               </label>
             )}
@@ -1114,7 +1114,7 @@ function ModelCallView({ model, onBack }: { model: string; onBack: () => void })
       </PageHeader>
       <Card>
         <CardHead title="Sample code" sub="Switch the protocol, then copy any block." />
-        <div class="px-[15px] py-3.5">
+        <div class="px-[0.9375rem] py-3.5">
           <ModelApiGuide model={model} />
         </div>
       </Card>

@@ -228,7 +228,7 @@ export function ConfigView({ user }: { user: AdminUser }) {
 
       {isSuperuser && (
         <Card>
-          <div class="flex items-center gap-2 px-[15px] py-3">
+          <div class="flex items-center gap-2 px-[0.9375rem] py-3">
             <label class="text-xs font-semibold" for="config-account">Account</label>
             <select
               id="config-account"
@@ -241,7 +241,7 @@ export function ConfigView({ user }: { user: AdminUser }) {
                 <option key={account.id} value={account.id}>{account.username} ({account.role})</option>
               ))}
             </select>
-            <p class="ml-auto text-[11px] text-dim">Superusers may read and edit another account's settings.</p>
+            <p class="ml-auto text-[0.6875rem] text-dim">Superusers may read and edit another account's settings.</p>
           </div>
         </Card>
       )}
@@ -249,19 +249,19 @@ export function ConfigView({ user }: { user: AdminUser }) {
       <div class="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Card>
           <CardHead title="Auto model"><Saved state={autoState} /></CardHead>
-          <div class="px-[15px] py-3.5">
+          <div class="px-[0.9375rem] py-3.5">
             <p class="mb-2.5 text-xs text-dim">Requests with <span class="mono">model: "automode"</span> forward unchanged to the model picked for {targetUser ? "this account" : "your account"}.</p>
             <label class="mb-1 block text-xs font-semibold">Target model</label>
             <select class="input" value={auto} onChange={(e) => void saveAuto((e.target as HTMLSelectElement).value)}>
               {autoOptions.map((id) => <option key={id} value={id}>{id}</option>)}
             </select>
-            <p class="mt-1 text-[11px] text-dim">Current target: <span class="mono">{auto || "—"}</span></p>
+            <p class="mt-1 text-[0.6875rem] text-dim">Current target: <span class="mono">{auto || "—"}</span></p>
           </div>
         </Card>
 
         <Card>
           <CardHead title="Web search"><Saved state={searchState} /></CardHead>
-          <div class="px-[15px] py-3.5">
+          <div class="px-[0.9375rem] py-3.5">
             <p class="mb-2.5 text-xs text-dim">Backs the gateway search tool. Saves immediately and survives restarts.</p>
             <label class="mb-1 block text-xs font-semibold">Search engine</label>
             <select
@@ -292,7 +292,7 @@ export function ConfigView({ user }: { user: AdminUser }) {
         <CardHead title="Model cycle" sub={`${(cycle.models || []).length} of ${cyclePool.length} selected · selected list always visible`}>
           <Saved state={cycleState} />
         </CardHead>
-        <div class="grid grid-cols-1 gap-4 px-[15px] py-3.5 sm:grid-cols-2">
+        <div class="grid grid-cols-1 gap-4 px-[0.9375rem] py-3.5 sm:grid-cols-2">
           <div>
             <h3 class="mb-2 text-xs font-semibold uppercase tracking-[0.05em] text-dim">Selected (priority order)</h3>
             {(cycle.models || []).map((model, i) => (
@@ -306,7 +306,7 @@ export function ConfigView({ user }: { user: AdminUser }) {
                 </span>
               </div>
             ))}
-            <p class="mt-1 text-[11px] text-dim">Current target: <span class="mono">{cycle.current || "—"}</span> · each account rotates its own cursor.</p>
+            <p class="mt-1 text-[0.6875rem] text-dim">Current target: <span class="mono">{cycle.current || "—"}</span> · each account rotates its own cursor.</p>
           </div>
           <div>
             <h3 class="mb-2 text-xs font-semibold uppercase tracking-[0.05em] text-dim">Unselected</h3>
@@ -318,8 +318,8 @@ export function ConfigView({ user }: { user: AdminUser }) {
             ))}
           </div>
         </div>
-        <div class="flex items-center gap-2 rounded-b-xl border-t border-line bg-panel2 px-[15px] py-2.5">
-          <span class="size-[7px] rounded-full bg-on" />
+        <div class="flex items-center gap-2 rounded-b-xl border-t border-line bg-panel2 px-[0.9375rem] py-2.5">
+          <span class="size-[0.4375rem] rounded-full bg-on" />
           <span class="text-xs text-dim">{cycleState === "saving" ? "Saving…" : "Changes save automatically"}</span>
         </div>
       </Card>

@@ -28,7 +28,7 @@ export function NavLink({ item, current }: { item: NavItem; current: Page }) {
   return (
     <a
       href={pathForPage(item.page)}
-      class={`block rounded-md px-3 py-2 text-[13px] whitespace-nowrap no-underline ${
+      class={`block rounded-md px-3 py-2 text-[0.8125rem] whitespace-nowrap no-underline ${
         current === item.page ? "bg-accent-soft font-semibold text-accent" : "font-medium text-dim hover:text-fg"
       }`}
       onClick={(event) => {
@@ -43,5 +43,5 @@ export function NavLink({ item, current }: { item: NavItem; current: Page }) {
 
 /** Section label used by both the sidebar and the mobile menu. */
 export function NavGroup({ label }: { label: string }) {
-  return <div class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-dim2">{label}</div>;
+  return <div class="px-2 pb-1 text-[0.625rem] font-semibold uppercase tracking-[0.08em] text-dim2">{label}</div>;
 }
