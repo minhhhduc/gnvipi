@@ -25,7 +25,7 @@ pub use auth::{
     UserCredential, UserRecord,
 };
 pub use clock::{iso_from_ms, shift_minutes};
-pub use maintenance::{prune, PruneReport};
+pub use maintenance::{prune, PruneReport, PruneWindow};
 pub use model::{
     KeyRecord, ModelRecord, ModelState, ProviderRecord, RoutingPrefs, SecretCipher, Settings,
 };

@@ -5,7 +5,7 @@ use gnvipi_store::Database;
 use gnvipi_store::{
     config_version, delete_model, delete_provider, set_model_hidden, set_routing_prefs,
     prune, set_setting, snapshot as read_snapshot, upsert_key, upsert_model, upsert_provider, KeyRecord,
-    ModelRecord, ProviderRecord, RoutingPrefs, SqlValue, SqliteDb,
+    ModelRecord, PruneWindow, ProviderRecord, RoutingPrefs, SqlValue, SqliteDb,
 };
 use serde_json::json;
 
@@ -410,21 +410,38 @@ async fn prune_drops_stale_rows_and_keeps_current_ones() {
            ('tok-new', '9f1c9a3e-0000-4000-8000-000000000001', 'gateway', 'new', 'gw_new', hex(zeroblob(31)) || 'ff', '2030-01-01T00:00:00.000Z')",
     )
     .await;
+    execute(
+        "INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at, expires_at, revoked_at) VALUES
+           (hex(zeroblob(32)), '9f1c9a3e-0000-4000-8000-000000000001', '2020-01-01T00:00:00.000Z', '2020-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z', NULL),
+           (hex(zeroblob(31)) || 'cc', '9f1c9a3e-0000-4000-8000-000000000001', '2029-01-01T00:00:00.000Z', '2029-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z', NULL)",
+    )
+    .await;
 
     let report = prune(
         &db,
-        "2025-01-01T00:00:00.000Z",
-        "2025-01-01T00:00:00.000Z",
-        "2025-01-01T00:00:00.000Z",
-        "2025-01-01T00:00:00.000Z",
+        &PruneWindow {
+            now: "2025-01-01T00:00:00.000Z",
+            idle_before: "2025-01-01T00:00:00.000Z",
+            attempts_before: "2025-01-01T00:00:00.000Z",
+            audit_before: "2025-01-01T00:00:00.000Z",
+            revoked_tokens_before: "2025-01-01T00:00:00.000Z",
+            audit_max_rows: 5000,
+            audit_floor: "2025-01-01T00:00:00.000Z",
+        },
     )
     .await
     .expect("prune");
 
+    assert_eq!(report.sessions, 1, "idle session removed, live one kept");
     assert_eq!(report.login_attempts, 1);
     assert_eq!(report.audit_log, 1);
     assert_eq!(report.revoked_tokens, 1);
-    for (table, expected) in [("login_attempts", 1), ("audit_log", 1), ("api_tokens", 1)] {
+    for (table, expected) in [
+        ("sessions", 1),
+        ("login_attempts", 1),
+        ("audit_log", 1),
+        ("api_tokens", 1),
+    ] {
         let rows = db
             .query(&format!("SELECT count(*) AS n FROM {table}"), &[])
             .await

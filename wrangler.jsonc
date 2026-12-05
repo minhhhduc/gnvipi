@@ -6,7 +6,7 @@
 		"enabled": true
 	},
 	"triggers": {
-		"crons": ["17 * * * *"]
+		"crons": ["*/10 * * * *"]
 	},
 	"vars": {
 		"GNVIPI_ADMIN_ORIGIN": "https://test.gnvipi.20053242.xyz",

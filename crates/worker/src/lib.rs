@@ -167,14 +167,30 @@ pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) 
     };
     let db = D1Db::new(database);
     const DAY: i64 = 86_400_000;
+    const HOUR: i64 = 3_600_000;
     let now = worker::Date::now().as_millis() as i64;
-    let cutoff = |days: i64| gnvipi_store::iso_from_ms(now - days * DAY);
+    let audit_days = read_env(&env, "GNVIPI_AUDIT_RETENTION_DAYS")
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .filter(|days| (1..=36_500).contains(days))
+        .unwrap_or(30);
+    let audit_max_rows = read_env(&env, "GNVIPI_AUDIT_MAX_ROWS")
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .filter(|rows| *rows > 0)
+        .unwrap_or(5000);
+    let cutoff = |ms: i64| gnvipi_store::iso_from_ms(now - ms);
     let _ = gnvipi_store::prune(
         &db,
-        &gnvipi_store::iso_from_ms(now),
-        &cutoff(30),
-        &cutoff(180),
-        &cutoff(30),
+        &gnvipi_store::PruneWindow {
+            now: &gnvipi_store::iso_from_ms(now),
+            idle_before: &cutoff(12 * HOUR),
+            attempts_before: &cutoff(30 * DAY),
+            audit_before: &cutoff(audit_days * DAY),
+            revoked_tokens_before: &cutoff(30 * DAY),
+            audit_max_rows,
+            audit_floor: &cutoff(7 * DAY),
+        },
     )
     .await;
 }
