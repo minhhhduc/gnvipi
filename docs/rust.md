@@ -1,101 +1,65 @@
 # Rust backend
 
-The gateway is being rewritten in Rust (issue #505). This branch builds with
-Cargo and contains no Go code.
+The gateway is Rust-only (issue #505, cutover #513). Go lives only on
+`legacy/go-gateway` / `v0.11.0`.
 
-## Modules
+## Crates
 
-| Crate | Module | Ported from | Tests |
-|---|---|---|---|
-| `crates/stream` | `lib.rs` | `internal/gateway/sse` | 10 |
-| `crates/protocol` | `ir.rs` | `internal/gateway/ir` (request + reasoning) | 8 |
-| `crates/protocol` | `gwerr.rs` | `internal/gateway/gwerr` | 5 |
-| `crates/protocol` | `gwerr_encode.rs` | `internal/gateway/gwerr/encode.go` | 4 |
-| `crates/security` | `auth.rs` | `internal/auth` (password + tokens) | 8 |
-| `crates/security` | `redact.rs` | `internal/gateway/redact` | 9 |
-| `crates/security` | `keyring.rs` | `internal/providerstore` crypto | 6 |
-| `crates/security` | `csrf.rs` | `internal/auth/csrf.go` | 5 |
-| `crates/security` | `ssrf.rs` | `internal/gateway/provider` URL policy | 5 |
-| `crates/adapters` | `openaichat/encode.rs` | `internal/gateway/outbound/openaichat` (request) | 6 |
-| `crates/adapters` | `openaichat/inbound.rs` | `internal/gateway/inbound/openaichat` | 9 |
-| `crates/adapters` | `openaichat/stream.rs` | Chat SSE stream parsing | 5 |
-| `crates/adapters` | `anthropic/decode.rs` | `internal/gateway/inbound/anthropic` | 6 |
-| `crates/adapters` | `anthropic/encode.rs` | `internal/gateway/outbound/anthropic` | 6 |
-| `crates/adapters` | `anthropic/response.rs` | Anthropic response parsing | 2 |
-| `crates/adapters` | `anthropic/stream.rs` | Anthropic SSE stream parsing | 5 |
-| `crates/adapters` | `responses/decode.rs` | `internal/gateway/inbound/openairesponses` | 5 |
-| `crates/adapters` | `responses/encode.rs` | `internal/gateway/outbound/openairesponses` | 5 |
-| `crates/adapters` | `responses/response.rs` | Responses body parsing | 3 |
-| `crates/adapters` | `responses/stream.rs` | Responses SSE stream parsing | 5 |
-| `crates/adapters` | `tests/matrix.rs` | 9-protocol decode/encode matrix | 3 |
-| `crates/dispatch` | `registry.rs` | `internal/gateway/routing` | 8 |
-| `crates/dispatch` | `fallback.rs` | `internal/gateway/reliability` (failover) | 5 |
-| `crates/dispatch` | `retry.rs` | `internal/gateway/reliability` (retry) | 4 |
-| `crates/dispatch` | `limiter.rs` | per-provider concurrency | 4 |
-| `crates/dispatch` | `virtual_models.rs` | automode/cycle/prior-response | 6 |
-| `crates/dispatch` | `relay.rs` | passthrough + cross-protocol translation | 5 |
-| `crates/store` | `sql.rs` | D1/SQLite `Database` port | 0 |
-| `crates/store` | `ops.rs` | provider/key/model store | 4 |
-| `crates/store` | `sqlite.rs` | native SQLite backend (D1 dialect) | 6 |
-| `crates/store` | `snapshot.rs` | routing snapshot | 4 |
-| `crates/worker` | `d1.rs` | Cloudflare D1 adapter | 0 |
-| `crates/worker` | `lib.rs` | new Worker entry (auth, routing, chat pass-through) | 6 |
-| `crates/admin` | `auth.rs` | admin access, sessions, login/lockout | 9 |
-| `crates/admin` | `users.rs` | users API + bootstrap | 3 |
-| `crates/admin` | `tokens.rs` | tokens + OTP reveal | 4 |
-| `crates/admin` | `audit.rs` | audit pagination | 2 |
-| `crates/admin` | `assets.rs` | embedded console assets | 2 |
-| `crates/admin` | `providers.rs` | provider metadata API + probe port | 0 |
-| `crates/admin` | `keys.rs` | provider-key API (redaction, sharing) | 0 |
-| `crates/admin` | `models.rs` | provider models, catalog, masks | 0 |
-| `crates/admin` | `config.rs` | automode/cycle/search | 0 |
-| `crates/admin` | `stats.rs`, `chromes.rs` | documented headless shapes | 0 |
-| `crates/worker` | `admin_glue.rs` | `/admin` assets + JSON API over D1 | 0 |
-| `crates/telemetry` | `lib.rs` | token estimate + 200-event stats ring | 5 |
-| `crates/worker` | `gateway_d1.rs` | D1 token auth, catalog, upstream selection | 0 |
+| Crate | Responsibility |
+|---|---|
+| `gnvipi-stream` | SSE reader/writer |
+| `gnvipi-protocol` | IR, `gwerr`, error encoding, streaming events |
+| `gnvipi-security` | Argon2id passwords, tokens, CSRF, keyring, SSRF, redaction |
+| `gnvipi-adapters` | Chat/Messages/Responses request + response + SSE adapters and writers |
+| `gnvipi-dispatch` | Resolver, fallback chain, retry, limiter, virtual models, relay, frame translator |
+| `gnvipi-store` | D1/SQLite port, schema, provider/key/model/identity/stats queries, snapshots |
+| `gnvipi-admin` | Admin JSON API, sessions, CSRF, users/tokens/audit, providers/models/config, embedded console assets |
+| `gnvipi-telemetry` | Token estimate and 200-event stats aggregation |
+| `gnvipi-worker` | Cloudflare Worker entry, D1 glue, inbound routes, admin/playground/NVIDIA intercepts, fetch prober and mailer |
 
-## Build and run locally
+## Data model
 
-```sh
-rustup target add wasm32-unknown-unknown
-cargo test --workspace
-cargo check -p gnvipi-worker --target wasm32-unknown-unknown
-(cd crates/worker && worker-build --release)   # bundle: crates/worker/build/
-```
-
-Apply the D1 schema once per database:
+D1 only. `migrations-d1/0001_schema.sql` is the translated schema (users,
+sessions, tokens, providers, keys, models, settings, audit, NVIDIA catalog) with
+root/last-superuser/scope guards as SQLite triggers. `0002_stats.sql` holds the
+200-event stats ring. Apply with:
 
 ```sh
 wrangler d1 migrations apply gnvipi --remote
 ```
 
-`wrangler dev` (outside this repo's scope) runs the bundle locally; deployment is
-handled by the operator.
-
 ## Configuration
 
 | Name | Meaning |
 |---|---|
-| `GNVIPI_API_KEYS` | comma-separated gateway keys |
-| `GNVIPI_PROVIDERS` | JSON array: `name`, `base_url`, `api_key`, `models`, `wildcard` |
+| `GNVIPI_MASTER_KEY` | base64 32-byte keyring key (required for admin and sealed provider credentials) |
+| `GNVIPI_MASTER_KEY_VERSION` | current key version (default 1) |
+| `GNVIPI_MASTER_KEY_PREVIOUS` | JSON `[{"version":N,"key":"base64"}]` for rotation |
+| `GNVIPI_ADMIN_TOKEN` | bootstrap-only admin token while `users` is empty |
+| `GNVIPI_ADMIN_PEPPER` | optional HMAC pepper for password hashes |
+| `GNVIPI_ADMIN_ORIGIN` | expected browser origin (`https://gw.example.com`) |
+| `RESEND_API_KEY` / `GNVIPI_MAIL_FROM` | token-reveal mail transport |
+| `GNVIPI_NVIDIA_CATALOG_URL` | catalog source (default `https://build.nvidia.com/models`) |
+| `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` | optional Browser Rendering fallback for the catalog |
+| `GNVIPI_API_KEYS` / `GNVIPI_PROVIDERS` | legacy dev-only fallback when D1 has no routes |
 
-Set them as Worker secrets. `.dev.vars` is gitignored; nothing is committed.
+## Routes
 
-## Parity checklist
+- `POST /v1/chat/completions`, `POST /v1/messages`, `POST /v1/responses` — inbound
+  protocols; streaming translated per SSE frame.
+- `GET /v1/models` — D1 catalog for the calling account.
+- `GET /healthz` — liveness.
+- `/admin` + `/admin/api/*` — Admin Console (sessions/CSRF, users, tokens reveal,
+  providers/keys/models, config, stats frames, audit, chromes, NVIDIA rescan,
+  playground).
 
-- [x] SSE reader/writer
-- [x] gwerr (kinds, status mapping, scrubbing)
-- [x] redact (auth forms, configured-key variants, JSON)
-- [x] IR request model + reasoning mapping
-- [x] auth: argon2id password hashing, tokens, scopes, sessions
-- [x] keyring: provider-key AES-256-GCM encryption and rotation
-- [x] csrf: double-submit tokens and origin checks
-- [x] ssrf: provider URL policy
-- [x] gwerr wire encoding (3 protocols + SSE)
-- [x] OpenAI Chat adapter (request encode, decode, response, SSE)
-- [x] Anthropic Messages adapter
-- [x] OpenAI Responses adapter + 9-combination matrix
-- [x] dispatch: resolution, fallback, retry, limiter, virtual models, relay
-- [x] provider/key/model store over `migrations-d1/` (D1/SQLite dialect, tested natively)
-- [x] admin API + static `web/admin`
-- [ ] cutover: delete `legacy/go-gateway` dependency, switch CI/release
+## Verification
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo check -p gnvipi-worker --target wasm32-unknown-unknown
+```
+
+D1 SQL is exercised natively through `SqliteDb::memory()` (same dialect as D1).

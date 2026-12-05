@@ -131,7 +131,21 @@ pub async fn proxy(
         upstream_request.headers_mut()?.set(name, value)?;
     }
 
-    let mut response = Fetch::Request(upstream_request).send().await?;
+    let mut response = match Fetch::Request(upstream_request).send().await {
+        Ok(response) => response,
+        Err(error) => {
+            record_event(
+                db,
+                &ir.model,
+                None,
+                started_ms,
+                wants_stream,
+                Some(error.to_string()),
+            )
+            .await;
+            return error_response(inbound, 502, error.to_string());
+        }
+    };
     let status = response.status_code();
     let content_type = response.headers().get("content-type").ok().flatten();
 
@@ -220,7 +234,10 @@ async fn send_env_chat(body: Vec<u8>, provider: &crate::ProviderConfig) -> Resul
     upstream
         .headers_mut()?
         .set("authorization", &format!("Bearer {}", provider.api_key))?;
-    let mut response = Fetch::Request(upstream).send().await?;
+    let mut response = match Fetch::Request(upstream).send().await {
+        Ok(response) => response,
+        Err(error) => return error_response(Protocol::OpenAIChat, 502, error.to_string()),
+    };
     let status = response.status_code();
     let content_type = response.headers().get("content-type").ok().flatten();
     if content_type
@@ -416,7 +433,10 @@ async fn send_raw(body: Vec<u8>, url: &str, headers: &[(String, String)]) -> Res
     for (name, value) in headers {
         upstream.headers_mut()?.set(name, value)?;
     }
-    let mut response = Fetch::Request(upstream).send().await?;
+    let mut response = match Fetch::Request(upstream).send().await {
+        Ok(response) => response,
+        Err(error) => return error_response(Protocol::OpenAIChat, 502, error.to_string()),
+    };
     let status = response.status_code();
     let content_type = response.headers().get("content-type").ok().flatten();
     if content_type

@@ -58,3 +58,4 @@ web/admin/src/node_modules/
 /target/
 **/build/
 .dev.vars*
+.wrangler/

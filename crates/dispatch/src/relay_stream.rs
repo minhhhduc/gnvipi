@@ -134,6 +134,9 @@ impl FrameTranslator {
     }
 
     pub fn push_event(&mut self, event: &StreamEvent) -> Vec<u8> {
+        if self.finished {
+            return Vec::new();
+        }
         if self.writer.is_none() {
             let (mut id, mut model) = match event {
                 StreamEvent::Start { id, model, .. } => (id.clone(), model.clone()),
@@ -295,5 +298,26 @@ mod frame_tests {
         assert!(text.contains("\"content\":\"hi\""), "{text}");
         assert!(text.contains("data: [DONE]"), "{text}");
         assert!(translator.committed());
+    }
+}
+
+#[cfg(test)]
+mod finish_tests {
+    use super::*;
+
+    #[test]
+    fn ignores_events_after_finish() {
+        let mut translator = FrameTranslator::new(Protocol::AnthropicMessages);
+        let first = translator.push_event(&StreamEvent::Finish {
+            stop_reason: "end_turn".into(),
+            usage: None,
+        });
+        assert!(!first.is_empty());
+        let second = translator.push_event(&StreamEvent::Finish {
+            stop_reason: String::new(),
+            usage: None,
+        });
+        assert!(second.is_empty());
+        assert!(translator.finish().is_empty());
     }
 }

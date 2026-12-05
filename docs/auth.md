@@ -6,8 +6,7 @@ gateway keeps the file-backed admin token and `-gateway-key` behaviour, where
 roles do not exist.
 
 Operational steps for PostgreSQL itself are in
-[postgres-operations.md](postgres-operations.md). Provider schema reference is in
-[providers.md](providers.md). Run flags are in [operations.md](operations.md).
+Provider schema is in [providers.md](providers.md); deployment in [rust.md](rust.md).
 
 ## Ownership model
 

@@ -159,7 +159,7 @@ custom property on `:root`. Under 900px the rail collapses to a top strip.
   analytics. `TestAdminPages_*` and the SPA tests pin this.
 - `-disable-admin-ui` removes the whole surface (assets, API, legacy routes,
   `adminAccess`); `/v1/*` and `/mcp` keep working. See
-  [operations.md](../operations.md).
+  [rust.md](../rust.md).
 - `cmd/serve/admin_contract_test.go` is the contract gate: method/path/status
   and response keys for every endpoint, slash-id handling, 404 on unknown API
   paths, token protection of API and assets, and same-origin enforcement.

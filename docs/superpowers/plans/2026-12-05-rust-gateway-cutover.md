@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 2021, Cloudflare Workers (`worker` 0.9, D1, Fetch, Browser Rendering), SQLite dialect, `serde_json`, `worker-build`, GH Actions.
 
-**Spec:** issue #513 (plus #505 and the contracts in `docs/architecture/admin-console.md`, `docs/architecture/overview.md`, `docs/providers.md`).
+**Spec:** issue #513 (plus #505 and the contracts in `docs/architecture/admin-console.md`, `docs/providers.md`, `docs/architecture/admin-console.md`).
 
 ## Global Constraints
 
@@ -371,7 +371,7 @@ git commit -m "feat(rust): add playground model and chat endpoints (#513)"
 **Files:**
 - Modify: `.github/workflows/ci.yml` (D1 local migration smoke)
 - Delete: `.github/workflows/release.yml` if still present; create `deploy.yml` gated on `CLOUDFLARE_API_TOKEN`
-- Modify: `README.md`, `docs/README.md`, `docs/operations.md`, `docs/providers.md`, `docs/auth.md`, `docs/rust.md`
+- Modify: `README.md`, `docs/README.md`, `docs/providers.md`, `docs/auth.md`, `docs/rust.md`
 - Test: `git ls-files '*.go'` empty; docs links check.
 
 - [ ] **Step 1: Add a CI step** applying the D1 schema locally: `cargo run -p gnvipi-store --bin apply-schema` (new tiny bin) or `sqlite3` via rusqlite test already covered; run `wrangler d1 migrations apply gnvipi --local` when `npx wrangler` is available (non-blocking, `continue-on-error: false` only if it exits 0).
