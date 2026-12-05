@@ -1,0 +1,10 @@
+[package]
+name = "gnvipi-adapters"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gnvipi-protocol = { path = "../protocol" }
+serde_json = "1"
+gnvipi-stream = { path = "../stream" }

@@ -1,0 +1,11 @@
+[package]
+name = "gnvipi-dispatch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Model resolution, fallback, retry, concurrency and virtual-model routing."
+
+[dependencies]
+gnvipi-adapters = { path = "../adapters" }
+gnvipi-protocol = { path = "../protocol" }
+serde_json = "1"

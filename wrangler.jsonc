@@ -1,0 +1,15 @@
+{
+	"name": "gnvipi-rust-gateway",
+	"main": "crates/worker/build/worker/shim.mjs",
+	"compatibility_date": "2026-12-03",
+	"observability": {
+		"enabled": true
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "gnvipi",
+			"migrations_dir": "migrations-d1"
+		}
+	]
+}

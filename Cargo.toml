@@ -1,0 +1,23 @@
+[workspace]
+members = [
+	"crates/stream",
+	"crates/protocol",
+	"crates/security",
+	"crates/adapters",
+	"crates/dispatch",
+	"crates/store",
+	"crates/admin",
+	"crates/telemetry",
+	"crates/worker",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"

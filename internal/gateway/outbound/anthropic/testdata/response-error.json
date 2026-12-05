@@ -1,8 +1,0 @@
-{
-  "type": "error",
-  "error": {
-    "type": "rate_limit_error",
-    "message": "Too many requests."
-  },
-  "request_id": "req_body"
-}

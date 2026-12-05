@@ -1,25 +1,14 @@
 # Documentation
 
-Start here. Everything under `docs/` is hand-written and reviewed; there is no
-generated analysis tree beside it.
-
 | Document | What it covers |
 |---|---|
-| [operations.md](operations.md) | Running the gateway: flags, stats storage, Admin Console access, virtual models, web search MCP, data locations, troubleshooting, Docker notes. |
-| [providers.md](providers.md) | Universal LLM provider configuration guide, v2 schema reference, and migration instructions (#61). |
-| [clients.md](clients.md) | Client setup guide (Claude Code, OpenAI SDKs, Codex, OpenCode, cURL) and cross-protocol compatibility matrix (#62). |
-| [architecture/overview.md](architecture/overview.md) | Universal LLM Gateway v2 architecture overview: Hub-and-Spoke pattern, normalized IR, component layout, and design principles (#64). |
-| [architecture/adapters.md](architecture/adapters.md) | Universal gateway adapter developer guide: IR, interfaces, streaming invariants, and testing (#63). |
-| [architecture/admin-console.md](architecture/admin-console.md) | Admin Console architecture: the headless JSON API, the embedded `web/admin` SPA, its design vocabulary, and the contract/security invariants (#170–#173). |
-| [architecture/universal-llm-gateway-roadmap.md](architecture/universal-llm-gateway-roadmap.md) | The universal gateway master roadmap: 10 completed milestones, dependency graph, and execution waves (#65). |
-| [../RELEASE_NOTES.md](../RELEASE_NOTES.md) | Universal LLM Gateway v2.0 release notes, core feature highlights, deprecations, and upgrade instructions (#64). |
-| [development/conventions.md](development/conventions.md) | Build, lint, and commit conventions this repository enforces. |
-| [development/testing.md](development/testing.md) | How to run the tests, how CI runs them, and how to write new ones. |
+| [rust.md](rust.md) | Rust worker: crates, D1 schema, configuration, routes, verification. |
+| [providers.md](providers.md) | Provider v2 schema, wildcard routing, fallbacks, timeouts. |
+| [auth.md](auth.md) | Ownership model, roles, sessions, bootstrap, key reveal. |
+| [clients.md](clients.md) | Client setup and cross-protocol compatibility. |
+| [architecture/admin-console.md](architecture/admin-console.md) | Admin Console JSON API and SPA contract. |
+| [development/conventions.md](development/conventions.md) | Commit/branch conventions. |
+| [superpowers/plans/2026-12-05-rust-gateway-cutover.md](superpowers/plans/2026-12-05-rust-gateway-cutover.md) | The cutover plan. |
 
-## Adding a document
-
-- Put it under `docs/architecture/` if it describes the system, `docs/development/`
-  if it tells a contributor how to work on it.
-- Add a row to the table above in the same pull request.
-- Keep it short and keep it true: a page that repeats what `go test`, CI or the
-  linter already enforce is worse than no page.
+Operator deployment is `wrangler deploy` after `wrangler d1 migrations apply`;
+there are no Go build/run steps on this branch.

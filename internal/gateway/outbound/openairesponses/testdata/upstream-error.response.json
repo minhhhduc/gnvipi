@@ -1,8 +1,0 @@
-{
-  "error": {
-    "message": "quota exceeded",
-    "type": "insufficient_quota",
-    "param": null,
-    "code": "insufficient_quota"
-  }
-}
