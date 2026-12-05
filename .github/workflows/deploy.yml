@@ -40,32 +40,23 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
 
+      # wrangler-action pins wrangler 3, which cannot read wrangler.jsonc.
+      - name: Install wrangler
+        run: npm install --global wrangler@4
+
       - name: Build the worker bundle
         run: |
           cargo install worker-build --locked
           (cd crates/worker && worker-build --release)
 
       - name: Apply D1 migrations
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ env.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
-          command: d1 migrations apply gnvipi --remote
+        run: wrangler d1 migrations apply gnvipi --remote
 
       - name: Deploy the gateway
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ env.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy
+        run: wrangler deploy
 
       - name: Deploy the mail relay
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ env.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: mail-worker
-          command: deploy
+        run: wrangler deploy --config mail-worker/wrangler.jsonc
 
       - name: Smoke test
         run: |
@@ -82,4 +73,6 @@ jobs:
           etag=$(curl -s -D - -o /dev/null "$ADMIN_ORIGIN/admin/app.js" | tr -d '\r' | awk 'tolower($1)=="etag:" {print $2}')
           echo "bundle etag: $etag"
           test -n "$etag"
-          test "$(curl -s -o /dev/null -w '%{http_code}' -H "if-none-match: $etag" "$ADMIN_ORIGIN/admin/app.js")" = "304"
+          revalidate=$(curl -s -o /dev/null -w '%{http_code}' -H "if-none-match: $etag" "$ADMIN_ORIGIN/admin/app.js")
+          echo "bundle revalidate: $revalidate"
+          test "$revalidate" = "304"
