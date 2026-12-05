@@ -29,8 +29,9 @@ impl CaptureMailer {
     }
 }
 
+#[async_trait::async_trait(?Send)]
 impl Mailer for CaptureMailer {
-    fn send_code(&self, to: &str, code: &str) -> Result<(), String> {
+    async fn send_code(&self, to: &str, code: &str) -> Result<(), String> {
         self.sent.lock().push(SentCode {
             to: to.to_owned(),
             code: code.to_owned(),

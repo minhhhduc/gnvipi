@@ -4,10 +4,11 @@
 use std::collections::BTreeMap;
 
 use gnvipi_admin::{
-    asset, authorize_assets, handle, AdminConfig, AdminState, NoMailer, NoProber,
-    Request as AdminRequest, Response as AdminResponse,
+    asset, authorize_assets, handle, AdminConfig, AdminState, Request as AdminRequest,
+    Response as AdminResponse,
 };
 use gnvipi_security::keyring::{decode_master_key, Keyring};
+use serde_json::Value;
 use worker::{Env, Headers, Response, Result};
 
 use crate::d1::D1Db;
@@ -130,8 +131,11 @@ pub async fn handle_admin(
         }
     };
     let pepper = env_value(env, "GNVIPI_ADMIN_PEPPER").unwrap_or_default();
-    let mailer = NoMailer;
-    let prober = NoProber;
+    let mailer = super::mailer::ResendMailer {
+        api_key: env_value(env, "RESEND_API_KEY").unwrap_or_default(),
+        from: env_value(env, "GNVIPI_MAIL_FROM").unwrap_or_default(),
+    };
+    let prober = super::prober::FetchProber;
     let state = AdminState {
         db: &database,
         keyring: &keyring,
@@ -142,6 +146,11 @@ pub async fn handle_admin(
         now_ms: worker::Date::now().as_millis() as i64,
         ip: ip.as_deref(),
     };
+
+    if let Some(response) = nvidia_routes(&state, &database, env, &mut request, method, &path).await
+    {
+        return response;
+    }
 
     if let Some(asset) = asset(&path) {
         if method != "GET" && method != "HEAD" {
@@ -165,4 +174,91 @@ pub async fn handle_admin(
     let admin_request = to_admin_request(&request, method, &path, body, ip.clone())?;
     let response = handle(&state, &admin_request).await;
     to_worker_response(response)
+}
+
+async fn nvidia_routes(
+    state: &AdminState<'_>,
+    db: &D1Db,
+    env: &Env,
+    request: &mut worker::Request,
+    method: &str,
+    path: &str,
+) -> Option<Result<Response>> {
+    let rescan = path == "/admin/api/nvidia/models/rescan" && method == "POST";
+    let playground = path == "/admin/api/playground/models" && method == "GET";
+    let playground_chat = path == "/admin/api/playground/chat" && method == "POST";
+    if !rescan && !playground && !playground_chat {
+        return None;
+    }
+    let admin_request = match to_admin_request(request, method, path, Vec::new(), None) {
+        Ok(request) => request,
+        Err(error) => return Some(Err(error)),
+    };
+    if playground_chat {
+        let Some(user) = gnvipi_admin::session_user(state, &admin_request).await else {
+            return Some(
+                Response::from_json(&serde_json::json!({"error": "authentication required"}))
+                    .map(|response| response.with_status(401)),
+            );
+        };
+        let body = match request.bytes().await {
+            Ok(body) => body,
+            Err(error) => return Some(Err(error)),
+        };
+        let payload: Value = match serde_json::from_slice(&body) {
+            Ok(payload) => payload,
+            Err(_) => {
+                return Some(
+                    Response::from_json(&serde_json::json!({"error": "invalid JSON body"}))
+                        .map(|response| response.with_status(400)),
+                )
+            }
+        };
+        let model = payload.get("model").and_then(Value::as_str).unwrap_or("");
+        if model.is_empty() {
+            return Some(
+                Response::from_json(&serde_json::json!({"error": "model is required"}))
+                    .map(|response| response.with_status(400)),
+            );
+        }
+        return Some(crate::inbound::playground_chat(body, env, db, &user.id, model).await);
+    }
+    if let Err(response) = gnvipi_admin::authorize_admin(state, &admin_request).await {
+        return Some(to_worker_response(response));
+    }
+    Some(if playground {
+        match crate::nvidia::playground_models(db).await {
+            Ok(models) => Response::from_json(&serde_json::json!({
+                "models": models, "off": [], "deleted": [],
+            })),
+            Err(message) => Response::from_json(&serde_json::json!({"error": message}))
+                .map(|response| response.with_status(500)),
+        }
+    } else {
+        let html = match crate::nvidia::fetch_catalog(env).await {
+            Ok(html) => html,
+            Err(message) => {
+                return Some(
+                    Response::from_json(&serde_json::json!({"error": message}))
+                        .map(|response| response.with_status(503)),
+                )
+            }
+        };
+        if crate::nvidia::detect_challenge(&html) {
+            return Some(
+                Response::from_json(&serde_json::json!({"error": "captcha required"}))
+                    .map(|response| response.with_status(503)),
+            );
+        }
+        match crate::nvidia::rescan(db, &crate::nvidia::parse_catalog(&html)).await {
+            Ok(result) => Response::from_json(&serde_json::json!({
+                "added": result.added,
+                "updated": result.updated,
+                "removed": result.removed,
+                "scanned_at": gnvipi_store::iso_from_ms(worker::Date::now().as_millis() as i64),
+            })),
+            Err(message) => Response::from_json(&serde_json::json!({"error": message}))
+                .map(|response| response.with_status(500)),
+        }
+    })
 }

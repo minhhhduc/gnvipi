@@ -495,7 +495,7 @@ pub async fn test(
             _ => {}
         }
     }
-    let result = state.prober.probe(&provider.base_url, &headers);
+    let result = state.prober.probe(&provider.base_url, &headers).await;
     json_response(200, result.to_json())
 }
 

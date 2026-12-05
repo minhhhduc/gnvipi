@@ -370,6 +370,73 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
+/// Playground chat: proxies a Chat request for the signed-in account.
+pub async fn playground_chat(
+    body: Vec<u8>,
+    env: &worker::Env,
+    db: &D1Db,
+    owner: &str,
+    model: &str,
+) -> Result<Response> {
+    let upstream = match gateway_d1::resolve(env, db, Some(owner), model).await {
+        Ok(Some(upstream)) => upstream,
+        Ok(None) => return error_response(Protocol::OpenAIChat, 404, "model not found"),
+        Err(message) => return error_response(Protocol::OpenAIChat, 503, message),
+    };
+    if upstream.protocol != "openai-chat" {
+        return error_response(
+            Protocol::OpenAIChat,
+            502,
+            "playground requires an openai-chat provider",
+        );
+    }
+    let mut payload: Value = match serde_json::from_slice(&body) {
+        Ok(payload) => payload,
+        Err(_) => return error_response(Protocol::OpenAIChat, 400, "invalid JSON body"),
+    };
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("model".into(), Value::String(upstream.model.clone()));
+    }
+    merge_extra_body(&mut payload, &upstream.extra_body);
+    let outbound = serde_json::to_vec(&payload)
+        .map_err(|error| worker::Error::RustError(error.to_string()))?;
+    send_raw(outbound, &upstream.url, &upstream.headers).await
+}
+
+async fn send_raw(body: Vec<u8>, url: &str, headers: &[(String, String)]) -> Result<Response> {
+    let text = String::from_utf8(body)
+        .map_err(|_| worker::Error::RustError("body is not UTF-8".to_owned()))?;
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post)
+        .with_body(Some(JsValue::from_str(&text)));
+    let mut upstream = Request::new_with_init(url, &init)?;
+    upstream
+        .headers_mut()?
+        .set("content-type", "application/json")?;
+    for (name, value) in headers {
+        upstream.headers_mut()?.set(name, value)?;
+    }
+    let mut response = Fetch::Request(upstream).send().await?;
+    let status = response.status_code();
+    let content_type = response.headers().get("content-type").ok().flatten();
+    if content_type
+        .as_deref()
+        .map(|value| value.starts_with("text/event-stream"))
+        .unwrap_or(false)
+    {
+        let mut out = Response::from_stream(response.stream()?)?.with_status(status);
+        out.headers_mut().set("content-type", "text/event-stream")?;
+        out.headers_mut().set("cache-control", "no-store")?;
+        return Ok(out);
+    }
+    let bytes = response.bytes().await?;
+    let mut out = Response::from_bytes(bytes)?.with_status(status);
+    if let Some(content_type) = content_type {
+        out.headers_mut().set("content-type", &content_type)?;
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

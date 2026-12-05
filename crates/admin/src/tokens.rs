@@ -270,7 +270,7 @@ pub async fn reveal_request(
         Some(code) => code,
         None => return error(500, "could not generate a verification code"),
     };
-    if let Err(message) = state.mailer.send_code(email, &code) {
+    if let Err(message) = state.mailer.send_code(email, &code).await {
         return error(503, message);
     }
     let value = json!({

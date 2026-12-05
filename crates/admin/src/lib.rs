@@ -309,3 +309,27 @@ async fn route_with_id(
 pub async fn authorize_assets(state: &AdminState<'_>, request: &Request) -> Result<(), Response> {
     auth::authorize(state, request).await.map(|_| ())
 }
+
+/// Authenticates and requires the admin role (provider/config/chrome writes).
+pub async fn authorize_admin(state: &AdminState<'_>, request: &Request) -> Result<(), Response> {
+    let access = auth::authorize(state, request).await?;
+    if access.is_admin() || access.actor.kind == auth::ActorKind::Local {
+        Ok(())
+    } else {
+        Err(json(
+            403,
+            serde_json::json!({"error": "admin role required"}),
+        ))
+    }
+}
+
+/// Returns the signed-in user for cookie/token access, if any.
+pub async fn session_user(
+    state: &AdminState<'_>,
+    request: &Request,
+) -> Option<gnvipi_store::UserRecord> {
+    auth::authorize(state, request)
+        .await
+        .ok()
+        .and_then(|access| access.user().cloned())
+}

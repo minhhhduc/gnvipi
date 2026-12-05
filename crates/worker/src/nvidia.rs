@@ -1,0 +1,214 @@
+//! NVIDIA Playground catalog: fetch, parse, persist and serve.
+
+use serde_json::{json, Value};
+use worker::{Env, Fetch, Method, Request, RequestInit};
+
+use crate::d1::D1Db;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogEntry {
+    pub model: String,
+    pub slug: String,
+    pub namespace: String,
+    pub function_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RescanResult {
+    pub added: i64,
+    pub updated: i64,
+    pub removed: i64,
+}
+
+/// Parses the `build.nvidia.com/models` markdown catalog:
+/// `- [Display Name](/namespace/slug.md) — description`.
+pub fn parse_catalog(html: &str) -> Vec<CatalogEntry> {
+    let mut entries: Vec<CatalogEntry> = Vec::new();
+    for line in html.lines() {
+        let Some(start) = line.find("](") else {
+            continue;
+        };
+        let link = &line[start + 2..];
+        let Some(end) = link.find(')') else { continue };
+        let target = &link[..end];
+        let Some(path) = target.strip_suffix(".md") else {
+            continue;
+        };
+        let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+        if parts.len() != 2 {
+            continue;
+        }
+        let namespace = parts[0];
+        let slug = parts[1];
+        if namespace.is_empty() || slug.is_empty() {
+            continue;
+        }
+        if entries.iter().any(|entry| entry.slug == slug) {
+            continue;
+        }
+        entries.push(CatalogEntry {
+            model: slug.to_owned(),
+            slug: slug.to_owned(),
+            namespace: namespace.to_owned(),
+            // The public catalog page carries no function UUID; the slug is the
+            // stable identifier this build persists.
+            function_id: slug.to_owned(),
+        });
+    }
+    entries
+}
+
+pub fn detect_challenge(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    lower.contains("hcaptcha") || lower.contains("cf-challenge") || lower.contains("captcha")
+}
+
+pub async fn fetch_catalog(env: &Env) -> Result<String, String> {
+    let url = env
+        .var("GNVIPI_NVIDIA_CATALOG_URL")
+        .map(|value| value.to_string())
+        .unwrap_or_else(|_| "https://build.nvidia.com/models".to_owned());
+    let mut init = RequestInit::new();
+    init.with_method(Method::Get);
+    let mut request = Request::new_with_init(&url, &init).map_err(|e| e.to_string())?;
+    request
+        .headers_mut()
+        .map_err(|e| e.to_string())?
+        .set("user-agent", "gnvipi-rust-gateway/0.1")
+        .map_err(|e| e.to_string())?;
+    let mut response = Fetch::Request(request)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if response.status_code() == 403 || response.status_code() == 429 {
+        if let Some(rendered) = browser_rendering(env, &url).await {
+            return Ok(rendered);
+        }
+    }
+    response.text().await.map_err(|e| e.to_string())
+}
+
+async fn browser_rendering(env: &Env, url: &str) -> Option<String> {
+    let account = env.var("CLOUDFLARE_ACCOUNT_ID").ok()?.to_string();
+    let token = env.secret("CLOUDFLARE_API_TOKEN").ok()?.to_string();
+    let endpoint = format!(
+        "https://api.cloudflare.com/client/v4/accounts/{account}/browser-rendering/content"
+    );
+    let body = json!({"url": url});
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post)
+        .with_body(Some(worker::wasm_bindgen::JsValue::from_str(
+            &body.to_string(),
+        )));
+    let mut request = Request::new_with_init(&endpoint, &init).ok()?;
+    let headers = request.headers_mut().ok()?;
+    let _ = headers.set("authorization", &format!("Bearer {token}"));
+    let _ = headers.set("content-type", "application/json");
+    let mut response = Fetch::Request(request).send().await.ok()?;
+    let value: Value = serde_json::from_str(&response.text().await.ok()?).ok()?;
+    value
+        .get("result")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+pub async fn rescan(db: &D1Db, entries: &[CatalogEntry]) -> Result<RescanResult, String> {
+    use gnvipi_store::{Database, SqlValue};
+
+    let existing = db
+        .query("SELECT model FROM nvidia_models", &[])
+        .await
+        .map_err(|e| e.to_string())?;
+    let previous: Vec<String> = existing
+        .iter()
+        .filter_map(|row| row.get("model").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+
+    let mut added = 0i64;
+    let mut updated = 0i64;
+    for entry in entries {
+        let is_new = !previous.iter().any(|model| model == &entry.model);
+        db.execute(
+            "INSERT INTO nvidia_models (model, slug, namespace, function_id)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (model) DO UPDATE SET
+                slug = excluded.slug, namespace = excluded.namespace,
+                function_id = excluded.function_id",
+            &[
+                entry.model.clone().into(),
+                entry.slug.clone().into(),
+                entry.namespace.clone().into(),
+                entry.function_id.clone().into(),
+            ],
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        if is_new {
+            added += 1;
+        } else {
+            updated += 1;
+        }
+    }
+    let mut removed = 0i64;
+    for model in &previous {
+        if !entries.iter().any(|entry| &entry.model == model) {
+            db.execute(
+                "DELETE FROM nvidia_models WHERE model = ?1",
+                &[SqlValue::Text(model.clone())],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            removed += 1;
+        }
+    }
+    Ok(RescanResult {
+        added,
+        updated,
+        removed,
+    })
+}
+
+pub async fn playground_models(db: &D1Db) -> Result<Vec<Value>, String> {
+    use gnvipi_store::Database;
+    let rows = db
+        .query(
+            "SELECT model, slug, namespace FROM nvidia_models ORDER BY model",
+            &[],
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let id = row.get("model").and_then(Value::as_str).unwrap_or("");
+            json!({
+                "id": id,
+                "name": row.get("slug").and_then(Value::as_str).unwrap_or(id),
+                "publisher": row.get("namespace").and_then(Value::as_str).unwrap_or("nvidia"),
+                "custom": false,
+            })
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_catalog_links_and_skips_extras() {
+        let html = "# Models\n- [Boltz-2](/qc69jvmznzxy/boltz2.md) — Predict structures.\n- [FLUX.1-dev](/qc69jvmznzxy/flux_1-dev.md) — Images.\n- [No link](https://example.com)\n";
+        let entries = parse_catalog(html);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].slug, "boltz2");
+        assert_eq!(entries[0].namespace, "qc69jvmznzxy");
+        assert_eq!(entries[1].model, "flux_1-dev");
+    }
+
+    #[test]
+    fn detects_captcha_challenges() {
+        assert!(detect_challenge("<div class=\"hcaptcha\"></div>"));
+        assert!(detect_challenge("cf-challenge running"));
+        assert!(!detect_challenge("<h1>Models</h1>"));
+    }
+}

@@ -235,7 +235,7 @@ pub async fn remove(state: &AdminState<'_>, access: &Access, id: &str) -> Respon
     }
 }
 
-fn probe_payload(state: &AdminState<'_>, provider: &ProviderRecord) -> ProbeResult {
+async fn probe_payload(state: &AdminState<'_>, provider: &ProviderRecord) -> ProbeResult {
     let mut headers: Vec<(String, String)> = Vec::new();
     if let Value::Object(map) = &provider.headers {
         for (name, value) in map {
@@ -244,7 +244,7 @@ fn probe_payload(state: &AdminState<'_>, provider: &ProviderRecord) -> ProbeResu
             }
         }
     }
-    state.prober.probe(&provider.base_url, &headers)
+    state.prober.probe(&provider.base_url, &headers).await
 }
 
 pub async fn test_unsaved(state: &AdminState<'_>, access: &Access, request: &Request) -> Response {
@@ -259,7 +259,7 @@ pub async fn test_unsaved(state: &AdminState<'_>, access: &Access, request: &Req
         Ok(provider) => provider,
         Err(response) => return response,
     };
-    json_response(200, probe_payload(state, &provider).to_json())
+    json_response(200, probe_payload(state, &provider).await.to_json())
 }
 
 pub async fn test_saved(state: &AdminState<'_>, access: &Access, id: &str) -> Response {
@@ -268,7 +268,7 @@ pub async fn test_saved(state: &AdminState<'_>, access: &Access, id: &str) -> Re
     }
     match load_snapshot(state).await {
         Ok(snapshot) => match snapshot.providers.iter().find(|provider| provider.id == id) {
-            Some(provider) => json_response(200, probe_payload(state, provider).to_json()),
+            Some(provider) => json_response(200, probe_payload(state, provider).await.to_json()),
             None => error(404, "provider not found"),
         },
         Err(response) => response,

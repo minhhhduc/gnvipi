@@ -14,6 +14,9 @@ mod admin_glue;
 mod d1;
 mod gateway_d1;
 mod inbound;
+mod mailer;
+mod nvidia;
+mod prober;
 
 pub use d1::D1Db;
 

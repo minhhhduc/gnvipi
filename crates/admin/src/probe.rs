@@ -57,16 +57,18 @@ impl ProbeResult {
     }
 }
 
+#[async_trait::async_trait(?Send)]
 pub trait Prober {
-    fn probe(&self, url: &str, headers: &[(String, String)]) -> ProbeResult;
+    async fn probe(&self, url: &str, headers: &[(String, String)]) -> ProbeResult;
 }
 
 /// Reports that no transport is wired (headless build); callers surface it as a
 /// failed probe rather than a success.
 pub struct NoProber;
 
+#[async_trait::async_trait(?Send)]
 impl Prober for NoProber {
-    fn probe(&self, _url: &str, _headers: &[(String, String)]) -> ProbeResult {
+    async fn probe(&self, _url: &str, _headers: &[(String, String)]) -> ProbeResult {
         ProbeResult::connect_failure("provider probe transport is not configured")
     }
 }
@@ -74,8 +76,9 @@ impl Prober for NoProber {
 /// Deterministic prober for tests.
 pub struct FakeProber(pub ProbeResult);
 
+#[async_trait::async_trait(?Send)]
 impl Prober for FakeProber {
-    fn probe(&self, _url: &str, _headers: &[(String, String)]) -> ProbeResult {
+    async fn probe(&self, _url: &str, _headers: &[(String, String)]) -> ProbeResult {
         self.0.clone()
     }
 }
