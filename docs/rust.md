@@ -39,7 +39,7 @@ wrangler d1 migrations apply gnvipi --remote
 | `GNVIPI_ADMIN_PEPPER` | optional HMAC pepper for password hashes |
 | `GNVIPI_ADMIN_ORIGIN` | expected browser origin (`https://gw.example.com`) |
 | `RESEND_API_KEY` / `GNVIPI_MAIL_FROM` | token-reveal mail transport |
-| `GNVIPI_NVIDIA_CATALOG_URL` | catalog source (default `https://build.nvidia.com/models`) |
+| `GNVIPI_NVIDIA_CATALOG_URL` | catalog source (default `https://build.nvidia.com/models.md`, the challenge-free markdown alternate) |
 | `GNVIPI_CAPTCHA_CHAMPION` | optional `cf_clearance`-style cookie sent when fetching the catalog; challenges still answer 503 |
 | `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` | optional Browser Rendering fallback for the catalog |
 | `GNVIPI_API_KEYS` / `GNVIPI_PROVIDERS` | legacy dev-only fallback when D1 has no routes |

@@ -72,11 +72,21 @@ pub fn champion_cookie(raw: &str) -> Option<(String, String)> {
     Some(("cookie".to_owned(), raw.to_owned()))
 }
 
+/// Catalog source. The HTML page can be captcha-gated for datacenter IPs, so
+/// the default is NVIDIA's plain markdown alternate, which is served without a
+/// challenge and parses with the same link scanner.
+pub fn catalog_url(configured: Option<String>) -> String {
+    configured
+        .filter(|url| !url.trim().is_empty())
+        .unwrap_or_else(|| "https://build.nvidia.com/models.md".to_owned())
+}
+
 pub async fn fetch_catalog(env: &Env) -> Result<String, String> {
-    let url = env
-        .var("GNVIPI_NVIDIA_CATALOG_URL")
-        .map(|value| value.to_string())
-        .unwrap_or_else(|_| "https://build.nvidia.com/models".to_owned());
+    let url = catalog_url(
+        env.var("GNVIPI_NVIDIA_CATALOG_URL")
+            .map(|value| value.to_string())
+            .ok(),
+    );
     let mut init = RequestInit::new();
     init.with_method(Method::Get);
     let mut request = Request::new_with_init(&url, &init).map_err(|e| e.to_string())?;
@@ -96,11 +106,47 @@ pub async fn fetch_catalog(env: &Env) -> Result<String, String> {
         .await
         .map_err(|e| e.to_string())?;
     if response.status_code() == 403 || response.status_code() == 429 {
+        if !url.ends_with(".md") {
+            if let Ok(markdown) = fetch_markdown(env, &format!("{url}.md")).await {
+                if !detect_challenge(&markdown) {
+                    return Ok(markdown);
+                }
+            }
+        }
         if let Some(rendered) = browser_rendering(env, &url).await {
-            return Ok(rendered);
+            if !detect_challenge(&rendered) {
+                return Ok(rendered);
+            }
         }
     }
     response.text().await.map_err(|e| e.to_string())
+}
+
+async fn fetch_markdown(env: &Env, url: &str) -> Result<String, String> {
+    let mut init = RequestInit::new();
+    init.with_method(Method::Get);
+    let mut request = Request::new_with_init(url, &init).map_err(|e| e.to_string())?;
+    let headers = request.headers_mut().map_err(|e| e.to_string())?;
+    let _ = headers.set("user-agent", "gnvipi-rust-gateway/0.1");
+    if let Some((name, value)) = champion_cookie(
+        &env.var("GNVIPI_CAPTCHA_CHAMPION")
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+    ) {
+        let _ = headers.set(&name, &value);
+    }
+    let mut response = Fetch::Request(request)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if (200..300).contains(&response.status_code()) {
+        response.text().await.map_err(|e| e.to_string())
+    } else {
+        Err(format!(
+            "markdown alternate answered {}",
+            response.status_code()
+        ))
+    }
 }
 
 async fn browser_rendering(env: &Env, url: &str) -> Option<String> {
@@ -263,6 +309,15 @@ mod tests {
         assert_eq!(entries[0].slug, "boltz2");
         assert_eq!(entries[0].namespace, "qc69jvmznzxy");
         assert_eq!(entries[1].model, "flux_1-dev");
+    }
+
+    #[test]
+    fn default_catalog_uses_the_markdown_alternate() {
+        assert_eq!(catalog_url(None), "https://build.nvidia.com/models.md");
+        assert_eq!(
+            catalog_url(Some("https://example.test/models".into())),
+            "https://example.test/models"
+        );
     }
 
     #[test]
