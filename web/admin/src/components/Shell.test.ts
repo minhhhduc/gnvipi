@@ -73,6 +73,15 @@ it("stacks navigation links instead of letting them flow inline", () => {
   }
 });
 
+it("keeps the navigation drawer off-canvas until the hamburger is pressed", () => {
+  const html = renderMarkup("superuser");
+  expect(html).toContain('aria-label="Open menu"');
+  expect(html).toContain('aria-expanded="false"');
+  expect(html).toContain('id="console-drawer"');
+  expect(html).toContain("-translate-x-full");
+  expect(html).toContain('aria-label="Close menu"');
+});
+
 it("keeps the logs together at the end of the nav", () => {
   const nav = renderShell("superuser");
   const order = ["Dashboard", "Playground", "Models", "API Keys", "Usage log", "Config", "Chrome", "Users", "Audit", "Docs"];
