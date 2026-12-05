@@ -36,10 +36,11 @@ reload and back/forward both work.
 | `automode` | alias for `config` | |
 | anything else | falls back to `models` | |
 
-The old server-rendered pages and the legacy endpoints (`/admin/models`,
-`/admin/providers`, `/admin/stats`, `/admin/cycle`, `/admin/automode`,
-`/admin/search`, `/admin/chromes`, `/admin/delete`) still exist for
-compatibility; the SPA does not use them.
+The Rust worker serves only `/admin` (SPA shell), the static assets and the
+`/admin/api/*` JSON routes. The Go server's legacy server-rendered pages
+(`/admin/models`, `/admin/providers`, `/admin/stats`, `/admin/cycle`,
+`/admin/automode`, `/admin/search`, `/admin/chromes`, `/admin/delete`) are
+archived with `legacy/go-gateway`; the SPA never used them.
 
 ## JSON API
 
