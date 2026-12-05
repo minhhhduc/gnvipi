@@ -56,5 +56,5 @@ pub async fn stats(state: &AdminState<'_>, request: &Request) -> Response {
             .header("Retry-After", "1"),
         };
     }
-    json_response(200, stats.to_json())
+    json_response(200, stats.to_json(state.now_ms))
 }
