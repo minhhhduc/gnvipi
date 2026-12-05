@@ -5,7 +5,6 @@ import { HealthPill } from "./HealthPill";
 import { MobileMenu } from "./MobileMenu";
 import { ADMIN_NAV, CONSOLE_NAV, DOCS_NAV, NavLink } from "./nav";
 import { Sidebar } from "./Sidebar";
-import { ThemeSwitch } from "./ThemeSwitch";
 
 export { HealthPill } from "./HealthPill";
 
@@ -58,9 +57,6 @@ export function Shell({
               {displayName}
             </span>
             <span class="chip hidden capitalize sm:inline-flex">{user.role}</span>
-            <span class="hidden sm:block">
-              <ThemeSwitch />
-            </span>
             {onLogout && (
               <button type="button" class="btn btn-sm" onClick={onLogout}>
                 Sign out
