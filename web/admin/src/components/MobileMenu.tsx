@@ -46,7 +46,7 @@ export function MobileMenu({ page, user }: { page: Page; user: AdminUser }) {
       <summary class="btn btn-sm list-none" aria-label="Menu">
         Menu
       </summary>
-      <div class="absolute left-0 top-9 z-40 w-[min(14rem,calc(100vw-1.5rem))] rounded-lg border border-line bg-panel p-2 shadow-lg">
+      <div class="absolute left-0 top-9 z-40 max-h-[calc(100dvh-4rem)] w-[min(14rem,calc(100vw-1.5rem))] overflow-y-auto rounded-lg border border-line bg-panel p-2 shadow-lg">
         <div class="px-2 pb-2 md:hidden">
           <HealthPill />
         </div>

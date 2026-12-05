@@ -10,7 +10,7 @@ vi.mock("../lib/context", () => ({
 
 type TestRole = "root" | "superuser" | "admin" | "user";
 
-function renderShell(role: TestRole): string {
+function renderMarkup(role: TestRole): string {
   const user = {
     id: `${role}-id`,
     username: `${role}-name`,
@@ -20,8 +20,11 @@ function renderShell(role: TestRole): string {
     status: "active" as const,
     must_change_password: false,
   };
-  const html = render(h(Shell, { page: "stats", user, onLogout: () => {}, children: null }));
-  return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  return render(h(Shell, { page: "stats", user, onLogout: () => {}, children: null }));
+}
+
+function renderShell(role: TestRole): string {
+  return renderMarkup(role).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 }
 
 describe("Shell role navigation", () => {
@@ -59,6 +62,15 @@ describe("Shell role navigation", () => {
     expect(text).toContain("admin");
     expect(text).toContain("Sign out");
   });
+});
+
+it("stacks navigation links instead of letting them flow inline", () => {
+  const anchors = renderMarkup("superuser").match(/<a [^>]*class="[^"]*"/g) ?? [];
+  const links = anchors.filter((anchor) => anchor.includes("whitespace-nowrap"));
+  expect(links.length).toBeGreaterThan(5);
+  for (const link of links) {
+    expect(link).toContain("block ");
+  }
 });
 
 it("keeps the logs together at the end of the nav", () => {

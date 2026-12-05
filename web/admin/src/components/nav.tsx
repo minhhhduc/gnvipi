@@ -28,7 +28,7 @@ export function NavLink({ item, current }: { item: NavItem; current: Page }) {
   return (
     <a
       href={pathForPage(item.page)}
-      class={`rounded-md px-3 py-2 text-[13px] whitespace-nowrap no-underline ${
+      class={`block rounded-md px-3 py-2 text-[13px] whitespace-nowrap no-underline ${
         current === item.page ? "bg-accent-soft font-semibold text-accent" : "font-medium text-dim hover:text-fg"
       }`}
       onClick={(event) => {
